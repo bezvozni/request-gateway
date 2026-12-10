@@ -1,0 +1,16 @@
+# Python 3.11, route API and HTTP/SOCKS transport.
+aiohappyeyeballs==2.6.2
+aiohttp==3.13.5
+aiosignal==1.4.0
+attrs==26.1.0
+certifi==2026.7.22
+charset-normalizer==3.2.0
+frozenlist==1.8.0
+idna==3.16
+multidict==6.7.1
+propcache==0.5.2
+PySocks==1.7.1
+requests[socks]==2.34.2
+typing_extensions==4.15.0
+urllib3==2.8.0
+yarl==1.24.2

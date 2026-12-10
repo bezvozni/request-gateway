@@ -1,0 +1,333 @@
+# Portable full-stack Docker Compose for Request Gateway:
+#   one container per provider (opera, psiphon, hide-me, proton, warp, tor)
+#   -> routes (the route provider) -> gateway (HTTP API) <- edge (Caddy on the gateway port)
+#
+# Each VPN provider's Dockerfile and launcher live in its own folder,
+# request_gateway/route_provider/providers/<name>/; Tor's in
+# request_gateway/route_provider/tor/. A provider sends its whole list of routes to
+# routes (PUT /v1/providers/<name>/routes) every 15 s and at once on a change;
+# routes keeps nothing on disk and forgets a provider silent for a minute. A provider
+# with nothing to run (count 0, no locations, no config) sends an empty list.
+#
+# Works identically on a Linux VPS and on local PC (Docker Desktop):
+#   Deploy from GitHub (GHCR):   docker compose pull && docker compose up -d
+#     (each image is IMAGE_REGISTRY/<service>, ghcr.io/bezvozni/request-gateway/<service> by default)
+#   Build locally from source:   docker compose up -d --build
+#
+# All host ports bind to 127.0.0.1 by default (the API has no auth and returns
+# proxy URLs and grant passwords; never publish them on 0.0.0.0 of an internet-facing host).
+#
+# The gateway publishes no port: the edge holds it and forwards to every running
+# gateway container, so deploy.py can start a new gateway beside the old one.
+
+x-provider: &provider
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  stop_grace_period: 30s
+  tmpfs: [/tmp]
+  networks: [gateway-net]
+
+services:
+  opera:
+    <<: *provider
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/opera:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: request_gateway/route_provider/providers/opera/Dockerfile
+    cpus: ${OPERA_CPUS:-1}
+    mem_limit: ${OPERA_MEMORY:-512m}
+    environment:
+      PROVIDER_HOST: opera
+      ROUTES_URL: http://routes:18889
+      OPERA_REGIONS: ${OPERA_REGIONS:-EU,AM,AS}
+      OPERA_DIRECT_ENABLED: ${OPERA_DIRECT_ENABLED:-1}
+      OPERA_DIRECT_CREDENTIALS: ${OPERA_DIRECT_CREDENTIALS:-4}
+      OPERA_DIRECT_SCAN_PREFIXES: ${OPERA_DIRECT_SCAN_PREFIXES:-77.111.244,77.111.245,77.111.246,77.111.247}
+      OPERA_DIRECT_SCAN_SECONDS: ${OPERA_DIRECT_SCAN_SECONDS:-21600}
+    volumes:
+      - opera-state:/var/lib/provider
+      - ./config:/config:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/provider.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  psiphon:
+    <<: *provider
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/psiphon:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: request_gateway/route_provider/providers/psiphon/Dockerfile
+    # About 45 MiB per client: 55 clients took 2.3 GiB and 0.1 core on 07.12.2026.
+    cpus: ${PSIPHON_CPUS:-2}
+    mem_limit: ${PSIPHON_MEMORY:-3g}
+    environment:
+      PROVIDER_HOST: psiphon
+      ROUTES_URL: http://routes:18889
+      PSIPHON_COUNT: ${PSIPHON_COUNT:-20}
+      PSIPHON_REGIONS: ${PSIPHON_REGIONS:-,DE,NL,US,GB,CA,FR,SG,JP,CH}
+      PSIPHON_MAX: ${PSIPHON_MAX:-65}
+      PSIPHON_FIND_SECONDS: ${PSIPHON_FIND_SECONDS:-3600}
+    volumes:
+      - psiphon-state:/var/lib/provider
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/provider.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  hide-me:
+    <<: *provider
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/hide-me:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: request_gateway/route_provider/providers/hide_me/Dockerfile
+    cpus: ${HIDE_ME_CPUS:-0.5}
+    mem_limit: ${HIDE_ME_MEMORY:-256m}
+    environment:
+      PROVIDER_HOST: hide-me
+      ROUTES_URL: http://routes:18889
+      HIDE_ME_COUNTRIES: ${HIDE_ME_COUNTRIES:-Netherlands,Switzerland,USA}
+      HIDE_ME_MAX: ${HIDE_ME_MAX:-8}
+      HIDE_ME_FIND_SECONDS: ${HIDE_ME_FIND_SECONDS:-1800}
+    volumes:
+      - hide-me-state:/var/lib/provider
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/provider.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  proton:
+    <<: *provider
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/proton:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: request_gateway/route_provider/providers/proton/Dockerfile
+    cpus: ${PROTON_CPUS:-0.5}
+    mem_limit: ${PROTON_MEMORY:-256m}
+    environment:
+      PROVIDER_HOST: proton
+      ROUTES_URL: http://routes:18889
+    volumes:
+      - proton-state:/var/lib/provider
+      - ./config:/config:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/provider.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  warp:
+    <<: *provider
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/warp:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: request_gateway/route_provider/providers/warp/Dockerfile
+    cpus: ${WARP_CPUS:-0.5}
+    mem_limit: ${WARP_MEMORY:-128m}
+    environment:
+      PROVIDER_HOST: warp
+      ROUTES_URL: http://routes:18889
+    volumes:
+      - warp-state:/var/lib/provider
+      - ./config:/config:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/provider.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  routes:
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/routes:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # The route provider: one API and one proxy for the routes every provider
+    # sends, VPN and Tor. The proxy takes the route id as its user name, no password.
+    # The solver's entry is the pinggy service's. It depends on no provider: they
+    # send their routes when it is up, so a provider update never restarts it.
+    command: ["python", "-m", "request_gateway.route_provider", "--config", "/var/lib/routes/stack-config.json"]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    # Nothing is kept for clients: open proxy connections close with the process.
+    stop_grace_period: 15s
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${HUB_PROXY_PORT:-18888}:18888"
+      - "${BIND_IP:-127.0.0.1}:${HUB_API_PORT:-18889}:18889"
+    environment:
+      HOME: /tmp
+      VPN_HUB_HOST: 0.0.0.0
+      # Providers' upstreams are their containers on gateway-net.
+      VPN_HUB_ALLOW_PRIVATE_UPSTREAMS: "1"
+      # Route URLs name the port the host reaches the proxy on.
+      VPN_HUB_PUBLISHED_PROXY_PORT: ${HUB_PROXY_PORT:-18888}
+    tmpfs: [/tmp]
+    volumes:
+      - route-state:/var/lib/routes/state
+    networks: [gateway-net]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:18889/v1/status', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # The CAPTCHA solver's entry from the internet: a Pinggy Pro ssh tunnel to an entry
+  # that lets in only grants, each for one route and one solve. Its own container, so a
+  # deploy of routes or gateway keeps the tunnel and its address.
+  pinggy:
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/pinggy:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: request_gateway/pinggy/Dockerfile
+    depends_on:
+      routes:
+        condition: service_healthy
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 15s
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${PINGGY_API_PORT:-18886}:18886"
+    environment:
+      HOME: /tmp
+      PINGGY_HOST: 0.0.0.0
+      # The routes it lets the solver into, and their stream.
+      VPN_HUB_URL: http://routes:18889
+      # In this network the route proxy listens on 18888, whatever port the host has.
+      VPN_HUB_PROXY_PORT: "18888"
+      # Pinggy Pro token for a persistent entry: keep it in local .env, never in Git.
+      PINGGY_TOKEN: ${PINGGY_TOKEN:-}
+      PINGGY_TOKEN_FILE: ${PINGGY_TOKEN_FILE:-}
+    tmpfs: [/tmp]
+    volumes:
+      - pinggy-state:/var/lib/pinggy
+    networks: [gateway-net]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:18886/v1/status', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/gateway:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+      args:
+        RELEASE: ${RELEASE:-dev}
+    depends_on:
+      routes:
+        condition: service_healthy
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    # docker stop drains: no new work, the current requests finish. A CAPTCHA solve
+    # alone may take 240 s; deploy.py gives an old gateway the same time.
+    stop_grace_period: 600s
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      REQUEST_GATEWAY_VERSION: ${RELEASE:-latest}
+      REQUEST_GATEWAY_STATE_DIR: /app/request_gateway/session_manager/state
+      # The route provider gives every route, VPN or Tor, and chooses which.
+      VPN_HUB_URL: ${VPN_HUB_URL:-http://routes:18889}
+      # In this network the route proxy listens on 18888; the sessions API gives its
+      # clients on the host the published address instead.
+      VPN_HUB_PROXY_PORT: ${VPN_HUB_PROXY_PORT:-18888}
+      # The solver's grants.
+      PINGGY_URL: ${PINGGY_URL:-http://pinggy:18886}
+      # Optional CAPTCHA solver keys (keep in local .env or Docker secret files, never in Git).
+      CAPTCHAAI_API_KEY: ${CAPTCHAAI_API_KEY:-}
+      CAPTCHAAI_API_KEY_FILE: ${CAPTCHAAI_API_KEY_FILE:-}
+      THE_IMPULSE_API_KEY: ${THE_IMPULSE_API_KEY:-}
+      THE_IMPULSE_API_KEY_FILE: ${THE_IMPULSE_API_KEY_FILE:-}
+      CAPSOLVER_API_KEY: ${CAPSOLVER_API_KEY:-}
+      CAPSOLVER_API_KEY_FILE: ${CAPSOLVER_API_KEY_FILE:-}
+      CAPZY_API_KEY: ${CAPZY_API_KEY:-}
+      CAPZY_API_KEY_FILE: ${CAPZY_API_KEY_FILE:-}
+    tmpfs: [/tmp]
+    volumes:
+      - gateway-state:/app/request_gateway/session_manager/state
+    networks: [gateway-net]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:18890/v1/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      # A new gateway is healthy about a second after it listens: deploy.py waits for
+      # that before it stops the old one.
+      start_period: 60s
+      start_interval: 1s
+
+  # The gateway's host port. Caddy from Docker Hub, pinned by digest; deploy.py
+  # starts it when it is not running and otherwise leaves it alone (DEPLOY.md).
+  edge:
+    image: caddy:2.11.9@sha256:0c2243efcf437ab7f7a978f1027fcf0d4f9be8a75df27b1b3fbc5dbe0ffa8cf0
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${GATEWAY_PORT:-18890}:18890"
+    tmpfs: ["/data:uid=65534,gid=65534", "/config:uid=65534,gid=65534"]
+    volumes:
+      - ./docker/edge/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks: [gateway-net]
+
+  # Tor is an ordinary provider: the tor client (client only, D-124) and its adapter,
+  # which keeps a stock of circuits and sends them to routes as routes.
+  tor:
+    <<: *provider
+    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/tor:${RELEASE:-latest}
+    build:
+      context: .
+      dockerfile: request_gateway/route_provider/tor/Dockerfile
+    cpus: ${TOR_CPUS:-0.5}
+    mem_limit: ${TOR_MEMORY:-256m}
+    # No port on the PC: clients take Tor routes from the route provider
+    # (POST /v1/routes/next).
+    environment:
+      PROVIDER_HOST: tor
+      ROUTES_URL: http://routes:18889
+      TOR_CIRCUITS: ${TOR_CIRCUITS:-6}
+    volumes:
+      - tor-state:/var/lib/tor
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/provider.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+networks:
+  gateway-net:
+    driver: bridge
+
+volumes:
+  opera-state:
+  psiphon-state:
+  hide-me-state:
+  proton-state:
+  warp-state:
+  route-state:
+  pinggy-state:
+  gateway-state:
+  tor-state:

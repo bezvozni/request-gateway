@@ -1,0 +1,37 @@
+# The edge in front of the gateway: the one host port, forwarding to every
+# running container of the compose service `gateway`. deploy.py starts a new
+# gateway beside the old one and then stops the old one, which refuses new work
+# with X-Gateway-Draining: 1 while it finishes what it has; such a request goes
+# to the other gateway, so a gateway deploy drops none (DEPLOY.md).
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:18890 {
+	reverse_proxy {
+		# Every gateway container's address from Docker's DNS, read again each second.
+		dynamic a gateway 18890 {
+			refresh 1s
+		}
+		lb_policy round_robin
+		# A request no gateway takes yet (one is starting) waits up to 30 s.
+		lb_try_duration 30s
+		lb_try_interval 250ms
+		# A refused connection is tried again for any request (Caddy's default). An
+		# answer is tried again only when a draining gateway did no work for it.
+		lb_retry_match {
+			expression `{rp.header.X-Gateway-Draining} == "1"`
+		}
+		# A body is kept to be sent again: the gateway takes up to 4 MiB.
+		request_buffers 4MiB
+		# A gateway that refused a connection is skipped for the next 2 s.
+		fail_duration 2s
+	}
+
+	handle_errors {
+		header Content-Type application/json
+		respond `{"error": "gateway_unavailable", "retryable": true, "outcome": "unavailable"}` 503
+	}
+}

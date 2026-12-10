@@ -1,0 +1,19 @@
+name: ADR
+
+# Every decision record in docs/adr is in its index, and every file its
+# "## Verification" names exists.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  adr:
+    name: ADR verification links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python .github/scripts/check_adr.py

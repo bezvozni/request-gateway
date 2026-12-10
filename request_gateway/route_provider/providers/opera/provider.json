@@ -1,0 +1,7 @@
+{
+  "id": "opera",
+  "name": "opera",
+  "note": "The multi-exit pool plus one regional client per region. Routes are not unique IPs: the route provider removes duplicate exits.",
+  "exit_ip_behavior": "fixed_per_route",
+  "exit_ip_evidence": "Each route is one sec-tunnel.com server address (opera direct); 30.11.2026 0 of 71 pinned routes changed IP."
+}

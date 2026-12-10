@@ -1,0 +1,26 @@
+name: Agent rules
+
+# Checks a pull request against the rules block in AGENTS.md, which names its own source.
+# Only for pull requests from this repository's own branches, where agents work: a pull
+# request from a fork is an outside contribution and keeps no agent's branch name,
+# rules line or closing issue.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  agent-rules:
+    name: Carousel core rules
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge commit: AGENTS.md carries the base branch's block version.
+          sparse-checkout: |
+            .github/scripts
+            protocols
+      - run: python .github/scripts/check_agent_rules.py "$GITHUB_EVENT_PATH" AGENTS.md protocols/CORE_RULES.md

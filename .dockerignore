@@ -1,0 +1,41 @@
+# Only build inputs enter the Docker context. Nothing from tests/ is let in.
+**
+!Dockerfile
+!Dockerfile.gateway
+!ci/requirements-routes.txt
+!ci/requirements-gateway.txt
+!docker/routes.json
+!docker/routes-stack.json
+
+# Python package sources and static data (no private state, no VPN binaries or Tor).
+!request_gateway/*.py
+!request_gateway/session_manager/**/*.py
+!request_gateway/route_provider/**/*.py
+!request_gateway/human_emulator/**/*.py
+!request_gateway/checkers/**/*.py
+# The helpers every layer shares: every image copies them.
+!request_gateway/shared/**/*.py
+# The solver's entry: its own image, and its client in the gateway's.
+!request_gateway/pinggy/**/*.py
+!request_gateway/pinggy/Dockerfile
+!request_gateway/human_emulator/service-defaults.json
+!request_gateway/human_emulator/relationships.json
+**/state/**
+# Provider images take only their own launcher, client, adapter and the shared supervisor.
+request_gateway/route_provider/providers/**
+!request_gateway/route_provider/providers/supervisor.py
+!request_gateway/route_provider/providers/finding.py
+!request_gateway/route_provider/providers/*/Dockerfile
+!request_gateway/route_provider/providers/*/container.py
+!request_gateway/route_provider/providers/opera/direct.py
+!request_gateway/route_provider/providers/opera/exits.py
+!request_gateway/route_provider/providers/hide_me/adapter.py
+!request_gateway/route_provider/providers/hide_me/locations.py
+!request_gateway/route_provider/providers/psiphon/regions.py
+!request_gateway/route_provider/providers/psiphon/config.json
+request_gateway/route_provider/tor/**
+!request_gateway/route_provider/tor/__init__.py
+!request_gateway/route_provider/tor/circuits.py
+!request_gateway/route_provider/tor/container.py
+!request_gateway/route_provider/tor/Dockerfile
+!request_gateway/route_provider/tor/container.torrc

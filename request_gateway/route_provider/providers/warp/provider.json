@@ -1,0 +1,7 @@
+{
+  "id": "warp",
+  "name": "warp",
+  "note": "Third-party usque, not Cloudflare's app. Three probes on one registration showed one exit IP, so the container runs one route.",
+  "exit_ip_behavior": "unverified",
+  "exit_ip_evidence": "Cloudflare WARP egress comes from a shared Cloudflare pool and may change; not pinned, so the Hub never rejects it for an IP change. One route, no change seen 30.11.2026."
+}

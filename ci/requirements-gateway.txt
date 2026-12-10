@@ -1,0 +1,6 @@
+# Python 3.11, request gateway in a container: routes stack plus the Chrome-like HTTP client.
+-r requirements-routes.txt
+cffi==2.0.0
+curl_cffi==0.15.0
+pycparser==3.0
+PyYAML==6.0.3

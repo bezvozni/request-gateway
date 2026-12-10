@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "informational_only": true,
+  "source_of_truth": "catalog.py",
+  "implemented": [
+    {
+      "captcha_type": "cloudflare",
+      "resource": "upwork",
+      "service": "captcha_ai"
+    },
+    {
+      "captcha_type": "cloudflare",
+      "resource": "freelancehunt",
+      "service": "captcha_ai"
+    },
+    {
+      "captcha_type": "cloudflare",
+      "resource": "upwork",
+      "service": "capsolver"
+    },
+    {
+      "captcha_type": "cloudflare",
+      "resource": "freelancehunt",
+      "service": "capsolver"
+    },
+    {
+      "captcha_type": "perimeterx",
+      "resource": "fiverr",
+      "service": "the_impulse"
+    },
+    {
+      "captcha_type": "perimeterx",
+      "resource": "fiverr",
+      "service": "capzy"
+    }
+  ],
+  "notes": [
+    "A type can have multiple services, and a service can support multiple types.",
+    "A configured domain has one CAPTCHA type; service selection is separate.",
+    "Explicitly allowlisted arbitrary Cloudflare targets retain the generic CaptchaAI protocol.",
+    "Only implemented adapters are listed. Vendor advertising does not prove integration or successful solves.",
+    "Informational only; runtime selection uses catalog.py. Google Trends has no implemented adapter."
+  ]
+}

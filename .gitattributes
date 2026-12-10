@@ -1,0 +1,5 @@
+# Git stores text with LF; each checkout converts as its own settings say.
+* text=auto
+# Kept byte for byte: its sha256 is the base image digest the Dockerfiles pin.
+docker/python-base.index.json -text
+*.gz binary

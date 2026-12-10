@@ -1,0 +1,7 @@
+{
+  "id": "windscribe",
+  "name": "windscribe",
+  "note": "Not in use: no container and no working login. A third-party HTTP client for the extension's proxies; the hosted SOCKS5 service is separate and closed.",
+  "exit_ip_behavior": "unverified",
+  "exit_ip_evidence": "No active routes; not observed."
+}

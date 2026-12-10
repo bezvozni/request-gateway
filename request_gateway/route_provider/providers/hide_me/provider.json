@@ -1,0 +1,7 @@
+{
+  "id": "hide_me",
+  "name": "hide.me",
+  "note": "Our own adapter: temporary SOCKS ports from the browser extension's API, renewed before their TTL ends; no direct fallback.",
+  "exit_ip_behavior": "fixed_per_route",
+  "exit_ip_evidence": "One server per route; not pinned to a discovery IP; no change seen 30.11.2026."
+}

@@ -1,0 +1,17 @@
+# A WireGuard config in the wireproxy format: copy it to <name>.conf in this folder
+# and replace every <...> with the values of your own WireGuard config.
+# Each <name>.conf becomes the route proton-<name>.
+
+[Interface]
+PrivateKey = <your WireGuard private key>
+Address = <the address your config gives, e.g. 10.2.0.2/32>
+DNS = <the DNS server your config gives>
+
+[Peer]
+PublicKey = <the server's public key>
+AllowedIPs = 0.0.0.0/0
+Endpoint = <server host or IP>:51820
+
+# The container rewrites this address to 0.0.0.0:<its own port>; any value works here.
+[Socks5]
+BindAddress = 127.0.0.1:25344

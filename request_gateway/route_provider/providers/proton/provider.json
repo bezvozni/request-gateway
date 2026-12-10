@@ -1,0 +1,7 @@
+{
+  "id": "proton",
+  "name": "proton",
+  "note": "One wireproxy client per WireGuard config; a free account allows one tunnel at a time.",
+  "exit_ip_behavior": "fixed_per_route",
+  "exit_ip_evidence": "WireGuard config per server; 30.11.2026 no IP change seen (4 routes, generation 1). Not pinned to a discovery IP."
+}

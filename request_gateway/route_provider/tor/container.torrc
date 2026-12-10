@@ -1,0 +1,18 @@
+# Tor as a client only inside Docker (D-124), an ordinary provider of the route provider.
+# Never acts as a relay, bridge, or exit node.
+ClientOnly 1
+ORPort 0
+DirPort 0
+ExitRelay 0
+ExitPolicy reject *:*
+BridgeRelay 0
+PublishServerDescriptor 0
+
+# HTTP CONNECT proxy on the container network, reached by the route provider and by the
+# adapter in this container (circuits.py). Each Proxy-Authorization user name gets its own
+# circuit, the same one from either of them (NoIsolateClientAddr): the adapter observes
+# the exit of the circuit the route provider then carries traffic on.
+HTTPTunnelPort 0.0.0.0:19051 IsolateSOCKSAuth NoIsolateClientAddr
+MaxCircuitDirtiness 1800
+DataDirectory /var/lib/tor
+Log notice stdout

@@ -1,0 +1,13 @@
+{
+  "proxy_port": 18888,
+  "api_port": 18889,
+  "health_interval": 30,
+  "healthy_interval": 90,
+  "check_workers": 8,
+  "providers": [],
+  "services": {
+    "psiphon": {
+      "pin_discovery_exit": false
+    }
+  }
+}

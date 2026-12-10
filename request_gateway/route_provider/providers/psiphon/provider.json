@@ -1,0 +1,7 @@
+{
+  "id": "psiphon",
+  "name": "psiphon",
+  "note": "Independent console clients, each with its own egress region. Psiphon's exits and their availability change.",
+  "exit_ip_behavior": "rotates_on_reconnect",
+  "exit_ip_evidence": "D-122: the server hands out a new egress IP on each tunnel reconnection; 30.11.2026 44 of 108 pinned routes had a different IP than at discovery."
+}
