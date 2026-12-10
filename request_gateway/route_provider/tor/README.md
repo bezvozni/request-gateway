@@ -31,6 +31,11 @@ by domain, when Tor goes first (D-153, D-155; see [../README.md](../README.md)).
 - **Ends.** Tor builds a new circuit for new connections once one is older than
   `MaxCircuitDirtiness` (1800 s). So a route ends 1500 s after its exit was first seen
   (`ends_at`), and the adapter builds a successor 300 s before that.
+- **One exit per circuit.** `container.torrc` sets `ConfluxEnabled 0`: Conflux sets of two
+  legs die when either leg does, which made routes end about twice as often (#16). It also
+  sets `CircuitStreamTimeout 60`, above the route provider's 20 s wait for the CONNECT
+  answer: by default Tor moves a stream that waits 10 s for a slow exit onto a new circuit
+  with another exit, and a client could get an exit other than the one it is pinned to.
 - **Rechecks.** Every 120 s the adapter reads each circuit's exit again and drops a circuit
   whose exit changed. The route provider stops listing such a route sooner, on its own
   check, because the route is pinned to its exit.

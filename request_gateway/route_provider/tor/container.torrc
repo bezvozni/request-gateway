@@ -14,5 +14,12 @@ PublishServerDescriptor 0
 # the exit of the circuit the route provider then carries traffic on.
 HTTPTunnelPort 0.0.0.0:19051 IsolateSOCKSAuth NoIsolateClientAddr
 MaxCircuitDirtiness 1800
+# A route is pinned to its circuit's exit (#16). Conflux (on by default since 0.4.8) links two
+# legs into one set and tears the whole set down when either leg dies, so circuits, and the
+# routes on them, died about twice as often. And Tor moves a stream that waits 10 s for an
+# exit onto a new circuit with another exit: with 60 s, longer than the route provider's wait
+# for the CONNECT answer (network.HEADERS_SECONDS), the client times out instead.
+ConfluxEnabled 0
+CircuitStreamTimeout 60
 DataDirectory /var/lib/tor
 Log notice stdout

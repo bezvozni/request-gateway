@@ -32,8 +32,11 @@ async def prepare_tls_context():
     return await asyncio.to_thread(_prepare_tls_context)
 
 
+HEADERS_SECONDS = 20   # an answer's head, the CONNECT answer of an upstream proxy included
+
+
 async def headers(reader):
-    return await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), 20)
+    return await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), HEADERS_SECONDS)
 
 
 async def close(writer):
