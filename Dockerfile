@@ -2,9 +2,9 @@ FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd584
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY ci/requirements-routes.txt /tmp/requirements-routes.txt
-RUN python -m pip install --no-cache-dir -r /tmp/requirements-routes.txt \
-    && rm -f /tmp/requirements-routes.txt \
+COPY ci/requirements-routes.txt ci/requirements-telemetry.txt /tmp/
+RUN python -m pip install --no-cache-dir -r /tmp/requirements-routes.txt -r /tmp/requirements-telemetry.txt \
+    && rm -f /tmp/requirements-routes.txt /tmp/requirements-telemetry.txt \
     && useradd --system --uid 10001 --create-home routes \
     && mkdir -p /var/lib/routes/state \
     && chown -R routes /var/lib/routes

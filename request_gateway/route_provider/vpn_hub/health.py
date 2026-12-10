@@ -46,6 +46,7 @@ class HealthChecks:
             if provider.exit_ip and provider.exit_ip != address:
                 provider.exit_ip = address
                 self.changed(provider)
+                self.telemetry.changed(provider.service, 'moved')
             provider.exit_ip = address
             expected = self.pinned_exit(provider)
             if expected and expected != address:
@@ -57,6 +58,7 @@ class HealthChecks:
         finally:
             self.end_check(provider, check_key)
         provider.checked_at = time.time()
+        self.telemetry.checked(provider, time.perf_counter() - started)
 
     async def _connection_bandwidth(self, provider, progress):
         from request_gateway.route_provider.vpn_hub.speed import bandwidth
