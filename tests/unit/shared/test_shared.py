@@ -173,6 +173,15 @@ class JSONLogTests(unittest.TestCase):
             '{"hub": "listening", "api_port": 18889}', '{"provider": "tor", "event": "é"}',
             '{"detail": "\\u00e9"}', '{"hub": "renamed", "name": "a", "component": "b"}'])
 
+    def test_an_event_goes_to_logging_too(self):
+        """The shared telemetry gets the events through ``logging`` (D-156)."""
+        with contextlib.redirect_stdout(io.StringIO()), self.assertLogs('request_gateway.hub', 'INFO') as logs:
+            jsonlog.event('hub', 'provider_routes', provider='psiphon', added=2, sizes={'a': 1}, detail=None)
+        record, = logs.records
+        self.assertEqual(record.getMessage(), 'hub provider_routes')
+        self.assertEqual({key: value for key, value in vars(record).items() if key.startswith('gateway.')},
+                         {'gateway.hub.provider': 'psiphon', 'gateway.hub.added': 2, 'gateway.hub.sizes': '{"a": 1}'})
+
 
 class FileTests(unittest.TestCase):
     def setUp(self):

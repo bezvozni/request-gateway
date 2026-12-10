@@ -34,6 +34,7 @@ from request_gateway.route_provider.vpn_hub.routes import (
     Provider, RouteTable, VPNHubError)
 from request_gateway.route_provider.vpn_hub.runtime import ProcessLock
 from request_gateway.route_provider.vpn_hub.storage_io import StorageIO
+from request_gateway.route_provider.vpn_hub.telemetry import HubTelemetry
 from request_gateway.shared import jsonlog
 from request_gateway.shared.aio import on_sigterm
 from request_gateway.shared.env import tcp_port
@@ -112,6 +113,8 @@ class VPNHub(RouteTable, HealthChecks, CheckStore, Proxy, API):
         self.lifetimes = Lifetimes()
         # The table as a stream for clients that follow it.
         self.route_stream = RouteStream(self.observed_routes)
+        # What the shared telemetry sees of the table (D-156).
+        self.telemetry = HubTelemetry()
 
     async def run(self):
         await prepare_tls_context()
@@ -137,6 +140,7 @@ class VPNHub(RouteTable, HealthChecks, CheckStore, Proxy, API):
                           proxy_port=self.config.get('proxy_port', 18888), providers=len(self.providers))
             while not self.stop_event.is_set():
                 self.prune()
+                self.telemetry.refresh(self)
                 try:
                     await asyncio.wait_for(self.stop_event.wait(), 1)
                 except asyncio.TimeoutError:

@@ -31,6 +31,7 @@ changed since, and its `## Verification` names the tests that guard it today.
 | [ADR-0153](0153-one-route-provider-chooses-the-source.md) | Accepted | The route provider is one service, and it chooses the source | `tests/integration/route_provider/test_sources.py` |
 | [ADR-0154](0154-the-route-provider-holds-nothing.md) | Accepted | The route provider holds nothing; one IP per site is the session manager's rule | `tests/integration/session_manager/test_sessions.py`, `tests/integration/route_provider/vpn_hub/test_hub.py`, `tests/unit/route_provider/vpn_hub/test_exclude.py`, `tests/integration/route_provider/vpn_hub/test_direct_routes.py`, `tests/integration/deployment/test_deploy.py`, `tests/unit/pinggy/test_grants.py` |
 | [ADR-0155](0155-the-route-provider-only-gathers-and-shows.md) | Accepted | The route provider only gathers and shows; providers send it their routes | `tests/integration/route_provider/vpn_hub/test_provider_push.py`, `tests/integration/route_provider/vpn_hub/test_route_stream.py`, `tests/integration/session_manager/test_route_follow.py`, `tests/integration/route_provider/test_boundary.py`, `tests/integration/pinggy/test_entry.py`, `request_gateway/conventions.py` |
+| [ADR-0156](0156-the-services-send-opentelemetry-to-the-shared-collector.md) | Accepted | The services send OpenTelemetry to the shared collector | `tests/unit/route_provider/vpn_hub/test_telemetry.py`, `tests/unit/shared/test_shared.py` |
 
 What no test covers yet is listed at the end of each record's `## Verification`.
 

@@ -79,9 +79,12 @@ These are the ones most of the code already follows. Rules marked *checked* fail
    `retryable` where needed). Bad input raises `ValueError('snake_case_code')`. No
    server text or secret goes into a message. Catch `Exception` only at a loop, a
    handler or a CLI boundary.
-10. **Logs.** Services print one JSON object per line, keyed by component, through
-    `shared/jsonlog.py`: `jsonlog.event('hub', 'event', ...)`. CLIs print text.
-    Secrets are never logged.
+10. **Logs and telemetry.** Services print one JSON object per line, keyed by
+    component, through `shared/jsonlog.py`: `jsonlog.event('hub', 'event', ...)`, which
+    also hands the event to `logging` for the shared telemetry. CLIs print text.
+    Secrets are never logged. Metrics and spans use the OpenTelemetry API; a metric's
+    attributes have few values (no route id, IP or URL), and no span, metric or log
+    carries a secret or a proxy URL (D-156).
 11. **Configuration.** An argument first, then an environment variable with the
     component's prefix, then the JSON config, then a constant (readers in
     `shared/env.py`). A secret comes from `NAME` or from the file in `NAME_FILE`.
