@@ -3,8 +3,10 @@ import asyncio
 import contextlib
 import io
 import json
+from pathlib import Path
 import unittest
 
+from request_gateway.route_provider import network
 from request_gateway.route_provider.tor import container
 from request_gateway.route_provider.tor.circuits import TorCircuits, route_id
 from request_gateway.route_provider.providers import supervisor
@@ -140,6 +142,21 @@ class TorContainerTests(unittest.TestCase):
             supervisor.main('tor', 'tor', container.build, argv=['--plan'])
         report = json.loads(out.getvalue())
         self.assertEqual((report['provider'], report['clients'], report['adapter']), ('tor', ['tor'], 'TorCircuits'))
+
+
+class TorrcTests(unittest.TestCase):
+    """The torrc keeps a circuit's exit for its route (#16)."""
+
+    def settings(self):
+        torrc = Path(container.__file__).with_name('container.torrc').read_text(encoding='utf-8')
+        pairs = (line.split(None, 1) for line in torrc.splitlines() if line.strip() and not line.startswith('#'))
+        return {key: value.strip() for key, value in pairs}
+
+    def test_conflux_is_off(self):
+        self.assertEqual(self.settings()['ConfluxEnabled'], '0')
+
+    def test_a_slow_exit_times_the_client_out_before_tor_moves_the_stream(self):
+        self.assertGreater(int(self.settings()['CircuitStreamTimeout']), network.HEADERS_SECONDS)
 
 
 if __name__ == '__main__':
