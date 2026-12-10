@@ -17,8 +17,36 @@ cd request-gateway
 cp .env.example .env
 ```
 
-The folder that holds `deploy.py` is the stack's root: compose reads `.env` and `config/`
-from it. Run `deploy.py` from the checkout the stack runs from.
+The folder that holds `deploy.py` is the stack's root: by default compose reads `.env` and
+`config/` from it. Run `deploy.py` from the checkout the stack runs from.
+
+**Private files outside the checkout.** A production checkout is best kept as plain code, so
+that a new release never meets the keys and state of the old one. Put `.env`, `config/`
+and `.deploy-state.json` into a folder of their own and name it on every run:
+
+```bash
+python -X utf8 -B /srv/request-gateway/deploy.py --private-dir /srv/request-gateway.private deploy
+```
+
+`deploy.py` then gives compose that `.env` (`--env-file`) and `CONFIG_DIR=<folder>/config`,
+which `compose.yaml` mounts as `/config` (the default is `./config`). It always sets
+`CONFIG_DIR` so, whatever `.env` says.
+
+Your own compose commands against such a stack, the `up` commands in this file included,
+need the same `--env-file <folder>/.env`: without it compose reads no keys, and a service
+it recreates starts without them. Put `CONFIG_DIR=<folder>/config` into that `.env` as well,
+as an absolute path (compose resolves a relative one against the checkout), so that your
+commands mount the same configs as `deploy.py`.
+
+Nothing starts without `.env`:
+
+- With `--private-dir`, every command refuses a folder that does not hold `.env`, since a
+  wrong path would otherwise show an empty stack as healthy.
+- Without it, `deploy` and `rollback` refuse a checkout without `.env`, so a deploy run from
+  the wrong folder changes nothing instead of starting every service without keys.
+  `--allow-missing-env` runs them on the defaults anyway.
+
+A refusal exits with code 2 before anything is touched.
 
 **One stack per host.** `deploy.py` always manages the compose project
 `request-gateway`. A second checkout run the same way would recreate the first stack's
@@ -125,6 +153,9 @@ points at `ghcr.io/bezvozni/<service>`, which nothing publishes: set
 safely: `deploy.py deploy` pulls and resolves every image before it stops anything, so a
 pull that is denied leaves the running stack as it was.
 
+Every command takes `--private-dir <folder>` before its name when the private files live
+outside the checkout (section 1).
+
 Other options: `--no-pull` (use images already present), `--force` (recreate even when
 the digests match), `--fail-on-mismatch` (stop before touching anything if the running
 stack drifted from the record), `--health-timeout` and `--gateway-grace` (seconds an old
@@ -134,7 +165,8 @@ or an unhealthy service.
 What `deploy.py` guarantees:
 
 - It records the immutable digest of every image that ran before the deploy in
-  `.deploy-state.json` (kept out of Git), so `rollback` returns to exactly those images.
+  `.deploy-state.json` (kept out of Git, beside `.env`), so `rollback` returns to exactly
+  those images.
 - It shows drift between that record and the running containers before it changes
   anything.
 - It starts `routes` first, then the providers, `tor`, `pinggy` and `gateway`.

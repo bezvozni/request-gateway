@@ -2,8 +2,13 @@
 
 ``DeploySystem`` is the one place that runs ``docker`` and ``docker compose`` or calls
 the gateway and the route provider; tests replace it with a fake. Compose runs in the
-stack's root, the folder that holds ``deploy.py``, so it takes ``.env`` and ``config/``
-from there (D-132). Only the non-secret settings of ``.env`` are read here.
+stack's root, the folder that holds ``deploy.py`` (D-132).
+
+The stack's private files are ``.env``, ``config/`` and the deploy's record. They lie
+in the private folder: the root itself by default, or a folder outside the checkout
+(``deploy.py --private-dir``). For an outside folder, Compose gets that ``.env``
+(``--env-file``) and ``CONFIG_DIR``, which ``compose.yaml`` mounts as ``/config``.
+Only the non-secret settings of ``.env`` are read here.
 """
 import datetime
 import json
@@ -24,6 +29,7 @@ REPO = Path(__file__).resolve().parents[1]
 DEFAULT_PROJECT = 'request-gateway'
 DEFAULT_REGISTRY = 'ghcr.io/bezvozni/request-gateway'
 OVERRIDE_FILENAME = '.deploy-override.yaml'
+ENV_FILENAME = '.env'
 
 
 def _utc_now():
@@ -65,11 +71,14 @@ class DeploySystem:
         compose_file=None,
         hub_api=None,
         gateway_api=None,
+        private_dir=None,
     ):
         self.root = Path(root)
         self.project = project
         self.compose_file = Path(compose_file) if compose_file else self.root / 'compose.yaml'
-        dotenv = _parse_dotenv_public(self.root / '.env')
+        self.private_dir = Path(private_dir).resolve() if private_dir else self.root
+        self.env_file = self.private_dir / ENV_FILENAME
+        dotenv = _parse_dotenv_public(self.env_file)
         bind_ip = os.environ.get('BIND_IP') or dotenv.get('BIND_IP') or '127.0.0.1'
         if bind_ip == '0.0.0.0':
             bind_ip = '127.0.0.1'
@@ -108,8 +117,17 @@ class DeploySystem:
             raise DeployError(f'command failed ({result.returncode}): {" ".join(command[:4])}: {detail}')
         return result
 
+    @property
+    def outside(self):
+        """Whether the private files lie outside the root."""
+        return self.private_dir.resolve() != self.root.resolve()
+
     def compose(self, *args, override_file=None, env=None, check=True):
-        cmd = ['docker', 'compose', '-p', self.project, '-f', str(self.compose_file)]
+        cmd = ['docker', 'compose', '-p', self.project]
+        if self.outside:
+            cmd.extend(['--env-file', str(self.env_file)])
+            env = {'CONFIG_DIR': (self.private_dir / 'config').as_posix(), **(env or {})}
+        cmd.extend(['-f', str(self.compose_file)])
         if override_file is not None:
             cmd.extend(['-f', str(override_file)])
         cmd.extend(args)
@@ -241,8 +259,8 @@ class DeploySystem:
         scale=None,
         no_recreate=False,
     ):
-        override = self.root / OVERRIDE_FILENAME
-        tmp = self.root / (OVERRIDE_FILENAME + '.tmp')
+        override = self.private_dir / OVERRIDE_FILENAME
+        tmp = self.private_dir / (OVERRIDE_FILENAME + '.tmp')
         tmp.write_text(_format_override_yaml(pinned_images), encoding='utf-8')
         os.replace(tmp, override)
         try:

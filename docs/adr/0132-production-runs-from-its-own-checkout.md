@@ -53,9 +53,21 @@ changed, checked out the tag, started the tasks and checked their health.
 - **2026-12-09:** deploys run `deploy.py` by its absolute path from the production checkout. The
   folder that holds `deploy.py` is the stack's root: Compose takes `.env` and `config/` from
   there, whatever the working directory.
+- **2026-12-10:** the private files may live outside the production checkout, so that the
+  checkout is code alone. `deploy.py --private-dir <folder>` takes `.env`, `config/` and
+  `.deploy-state.json` from that folder: Compose gets its `.env` and `CONFIG_DIR`, which it
+  mounts as `/config`. Without the option they stay in the stack's root. Nothing starts
+  without `.env`: every command refuses a private folder without it, and `deploy` and
+  `rollback` refuse a checkout without it unless told to run on the defaults. A deploy run
+  from the wrong folder, or with the option forgotten, changes nothing instead of starting
+  the services without keys.
 
 ## Verification
 
 - `tests/integration/deployment/test_deploy.py` — `DeployCliTests` (the stack root is the folder
-  of `deploy.py`; the command runs by its absolute path from another folder) and
-  `DeployManagerTests` (digests, drift, automatic rollback)
+  of `deploy.py`; the command runs by its absolute path from another folder; without an env
+  file nothing starts), `PrivateFolderTests` (the private folder's env file, `CONFIG_DIR`,
+  record and override) and `DeployManagerTests` (digests, drift, automatic rollback)
+- Not covered by a test: a real Compose run with the private folder's env file and the
+  `CONFIG_DIR` mount. It was checked by hand on 2026-12-10 with `docker compose config` and
+  with a production deploy.

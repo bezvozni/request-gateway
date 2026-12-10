@@ -49,7 +49,7 @@ services:
       OPERA_DIRECT_SCAN_SECONDS: ${OPERA_DIRECT_SCAN_SECONDS:-21600}
     volumes:
       - opera-state:/var/lib/provider
-      - ./config:/config:ro
+      - ${CONFIG_DIR:-./config}:/config:ro
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/provider.ready"]
       interval: 5s
@@ -118,7 +118,7 @@ services:
       ROUTES_URL: http://routes:18889
     volumes:
       - proton-state:/var/lib/provider
-      - ./config:/config:ro
+      - ${CONFIG_DIR:-./config}:/config:ro
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/provider.ready"]
       interval: 5s
@@ -139,7 +139,7 @@ services:
       ROUTES_URL: http://routes:18889
     volumes:
       - warp-state:/var/lib/provider
-      - ./config:/config:ro
+      - ${CONFIG_DIR:-./config}:/config:ro
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/provider.ready"]
       interval: 5s
