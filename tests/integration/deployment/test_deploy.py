@@ -4,7 +4,9 @@ beside its old container behind the edge, and the CLI run by its path."""
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -42,6 +44,7 @@ def _fake_release(tag: str, suffix: str) -> dict[str, dict]:
 class FakeDeploySystem:
     def __init__(self, root: Path, initial_running: dict[str, dict]):
         self.root = root
+        self.private_dir = root
         self.registry = 'ghcr.io/example'
         self.default_release = 'latest'
         self.hub_api = 'http://127.0.0.1:18889'
@@ -664,6 +667,141 @@ class DeployCliTests(unittest.TestCase):
                                     timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('{status,deploy,rollback}', result.stdout)
+
+    def _main(self, argv, *, checkout, report=None):
+        """deploy.main with the checkout at ``checkout`` and a stub manager; returns
+        (exit code, the stub, stderr)."""
+        real = deploy.DeploySystem
+        with patch.object(deploy, 'DeploySystem', lambda **kw: real(root=checkout, **kw)), \
+                patch.object(deploy, 'DeployManager') as manager, \
+                patch('sys.stdout', new_callable=io.StringIO), \
+                patch('sys.stderr', new_callable=io.StringIO) as err:
+            manager.return_value.deploy.return_value = {'current': {'release': 'gw-2'}, 'previous': None}
+            manager.return_value.status.return_value = report or {
+                'recorded_current': None, 'recorded_previous': None, 'running': {}, 'mismatches': [],
+                'gateway_health': {'status_code': 200, 'body': {'ok': True}},
+                'routes': {'status_code': 200, 'body': {}}}
+            code = deploy.main(argv)
+        return code, manager, err.getvalue()
+
+    def test_deploy_and_rollback_refuse_a_checkout_without_env(self):
+        # A deploy once ran from a worktree with no .env: every service started without
+        # keys and looked healthy. Now nothing starts.
+        with tempfile.TemporaryDirectory() as tmp:
+            for command in ('deploy', 'rollback'):
+                with self.subTest(command=command):
+                    code, manager, err = self._main([command], checkout=Path(tmp))
+                    self.assertEqual(code, 2)
+                    manager.assert_not_called()
+                    self.assertIn('no .env', err)
+            code, manager, _ = self._main(['status'], checkout=Path(tmp))
+            self.assertEqual(code, 0)
+            manager.assert_called_once()
+
+    def test_allow_missing_env_runs_a_checkout_on_the_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, manager, _ = self._main(['deploy', '--allow-missing-env'], checkout=Path(tmp))
+        self.assertEqual(code, 0)
+        manager.return_value.deploy.assert_called_once()
+
+    def test_a_private_folder_without_env_is_refused_for_every_command(self):
+        # A wrong --private-dir: Compose would fail on its env file, and status would show an
+        # empty stack as healthy. --allow-missing-env does not lift it.
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout, private = Path(tmp) / 'checkout', Path(tmp) / 'private'
+            checkout.mkdir()
+            private.mkdir()
+            (checkout / '.env').write_text('RELEASE=gw-1\n', encoding='utf-8')
+            for argv in (['status'], ['deploy'], ['deploy', '--allow-missing-env'], ['rollback']):
+                with self.subTest(argv=argv):
+                    code, manager, err = self._main(['--private-dir', str(private), *argv], checkout=checkout)
+                    self.assertEqual(code, 2)
+                    manager.assert_not_called()
+                    self.assertIn('no .env in the private folder', err)
+
+    def test_a_missing_private_folder_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, manager, err = self._main(['--private-dir', str(Path(tmp) / 'absent'), 'status'],
+                                            checkout=Path(tmp))
+        self.assertEqual(code, 2)
+        manager.assert_not_called()
+        self.assertIn('does not exist', err)
+
+    def test_a_private_folder_with_env_runs_and_warns_without_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout, private = Path(tmp) / 'checkout', Path(tmp) / 'private'
+            checkout.mkdir()
+            private.mkdir()
+            (private / '.env').write_text('RELEASE=gw-1\n', encoding='utf-8')
+            code, manager, err = self._main(['--private-dir', str(private), 'deploy'], checkout=checkout)
+        self.assertEqual(code, 0)
+        self.assertEqual(manager.call_args.args[0].private_dir, private.resolve())
+        self.assertIn('no config/', err)
+
+
+class PrivateFolderTests(unittest.TestCase):
+    """The stack's private files may lie outside the checkout (D-132): Compose gets that
+    .env and CONFIG_DIR, and the deploy's record and override go there too."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'checkout'
+        self.private = Path(tmp.name) / 'private'
+        self.root.mkdir()
+        self.private.mkdir()
+        self.calls = []
+
+    def _system(self, **kwargs):
+        system = deploy.DeploySystem(root=self.root, **kwargs)
+
+        def run(command, env=None, check=True):
+            self.calls.append((command, dict(env or {}), sorted(p.name for p in system.private_dir.iterdir())))
+            return type('R', (), {'stdout': '', 'returncode': 0})()
+
+        system._run = run
+        return system
+
+    def test_without_a_private_folder_compose_reads_the_checkout(self):
+        self._system().pull_release('gw-2')
+        command, env, _ = self.calls[-1]
+        self.assertNotIn('--env-file', command)
+        self.assertNotIn('CONFIG_DIR', env)
+
+    def test_a_private_folder_gives_compose_its_env_file_and_config(self):
+        self._system(private_dir=self.private).pull_release('gw-2')
+        command, env, _ = self.calls[-1]
+        self.assertEqual(command[:6], ['docker', 'compose', '-p', 'request-gateway',
+                                       '--env-file', str(self.private.resolve() / '.env')])
+        self.assertEqual(env['CONFIG_DIR'], (self.private.resolve() / 'config').as_posix())
+        self.assertEqual(env['RELEASE'], 'gw-2')
+
+    def test_the_override_is_written_in_the_private_folder_and_removed(self):
+        system = self._system(private_dir=self.private)
+        system.up_services(['gateway'], {'gateway': 'img@sha256:' + 'a' * 64}, release='gw-2')
+        command, _, private_files = self.calls[-1]
+        self.assertIn(str(self.private.resolve() / deploy.OVERRIDE_FILENAME), command)
+        self.assertEqual(private_files, [deploy.OVERRIDE_FILENAME])
+        self.assertEqual(list(self.private.iterdir()), [])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_the_settings_and_the_record_come_from_the_private_folder(self):
+        (self.private / '.env').write_text('IMAGE_REGISTRY=registry.example/rg\nRELEASE=gw-7\n', encoding='utf-8')
+        (self.root / '.env').write_text('IMAGE_REGISTRY=wrong.example\n', encoding='utf-8')
+        # The shell's own values would win over both files.
+        with patch.dict('os.environ'):
+            for name in ('IMAGE_REGISTRY', 'RELEASE'):
+                os.environ.pop(name, None)
+            system = self._system(private_dir=self.private)
+        self.assertEqual((system.registry, system.default_release), ('registry.example/rg', 'gw-7'))
+        self.assertEqual(deploy.DeployManager(system).state_path, self.private.resolve() / deploy.STATE_FILENAME)
+
+    def test_every_config_mount_follows_config_dir(self):
+        compose = (Path(deploy.__file__).resolve().parent / 'compose.yaml').read_text(encoding='utf-8')
+        mounts = [line.strip() for line in compose.splitlines() if ':/config' in line]
+        self.assertEqual(len(mounts), 3)
+        for line in mounts:
+            self.assertEqual(line, '- ${CONFIG_DIR:-./config}:/config:ro')
 
 
 class LiveRoutesIntegrationTests(unittest.IsolatedAsyncioTestCase):

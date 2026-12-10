@@ -45,7 +45,8 @@ class DeployManager:
 
     def __init__(self, system=None, state_path=None, logger=None):
         self.sys = system or DeploySystem()
-        self.state_path = Path(state_path) if state_path else (self.sys.root / STATE_FILENAME)
+        # The record is a private file: it lies beside .env (D-132).
+        self.state_path = Path(state_path) if state_path else (self.sys.private_dir / STATE_FILENAME)
         self.log = logger or (lambda msg: print(time.strftime('%H:%M:%S'), msg, flush=True))
 
     def load_state(self):

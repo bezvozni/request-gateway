@@ -1,7 +1,9 @@
 # Local configuration of the Docker stack
 
 This folder is mounted read-only as `/config` into the provider containers `opera`,
-`proton` and `warp`. Every file here except this README and the `*.example` files is
+`proton` and `warp`. A stack whose private files live outside the checkout mounts
+`CONFIG_DIR` instead, `<private folder>/config` (DEPLOY.md, section 1), with the same
+files in it. Every file here except this README and the `*.example` files is
 ignored by Git and never goes into an image. Each file is optional: without it, the
 provider runs with what it finds itself (Opera) or sends no routes (Proton, WARP).
 
