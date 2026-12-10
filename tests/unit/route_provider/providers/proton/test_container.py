@@ -31,6 +31,35 @@ class ProtonContainerTests(unittest.TestCase):
         self.assertEqual(plan.clients[0].command, ['wireproxy', '-c', str(runtime)])
         self.assertIn('BindAddress = 0.0.0.0:18300', content)
 
+    def test_ipv6_interface_addresses_and_dns_are_dropped(self):
+        text = ('[Interface]\nPrivateKey = fake\nAddress = 10.2.0.2/32, 2a07:b944::2:2/128\n'
+                'DNS = 10.2.0.1, 2a07:b944::2:1\n\n[Peer]\nAllowedIPs = 0.0.0.0/0, ::/0\n'
+                'Endpoint = 192.0.2.10:51820\n')
+        out = container.ipv4_only(text)
+        self.assertIn('Address = 10.2.0.2/32\n', out)
+        self.assertIn('DNS = 10.2.0.1\n', out)
+        self.assertNotIn('2a07', out)
+        self.assertIn('AllowedIPs = 0.0.0.0/0, ::/0', out)   # the peer is left as it is
+        self.assertIn('Endpoint = 192.0.2.10:51820', out)
+
+    def test_ipv4_configs_and_ipv6_only_ones_are_left_unchanged(self):
+        ipv4 = '[Interface]\nPrivateKey = fake\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\n'
+        self.assertEqual(container.ipv4_only(ipv4), ipv4)
+        only6 = '[Interface]\nPrivateKey = fake\nAddress = 2a07:b944::2:2/128\nDNS = 2a07:b944::2:1\n'
+        self.assertEqual(container.ipv4_only(only6), only6)
+        dns6 = '[Interface]\nAddress = 10.2.0.2/32\nDNS = 2a07:b944::2:1\n[Socks5]\n'
+        self.assertEqual(container.ipv4_only(dns6), '[Interface]\nAddress = 10.2.0.2/32\n[Socks5]\n')
+
+    def test_the_runtime_copy_has_no_ipv6_address(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / 'nl93.conf').write_text(
+                '[Interface]\nPrivateKey = fake\nAddress = 10.2.0.2/32, 2a07:b944::2:2/128\n', encoding='utf-8')
+            plan = container.build({'WIREPROXY_CONFIG_DIR': root}, supervisor.place('proton', {}))
+        content = next(iter(plan.clients[0].files.values()))
+        self.assertIn('Address = 10.2.0.2/32\n', content)
+        self.assertNotIn('2a07', content)
+        self.assertIn('BindAddress = 0.0.0.0:18300', content)
+
     def test_no_config_folder_means_no_routes(self):
         plan = container.build({'WIREPROXY_CONFIG_DIR': '/no/such/folder'}, supervisor.place('proton', {}))
         self.assertEqual((plan.clients, plan.routes), ([], []))

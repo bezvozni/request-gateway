@@ -11,6 +11,9 @@ Its version and SHA256 are pinned in the `Dockerfile`. It reads an INI file with
 The container ([`container.py`](container.py)) runs one `wireproxy` per `*.conf` file in
 `WIREPROXY_CONFIG_DIR` (default `/config/wireproxy`). Each config is copied to a tmpfs with its
 SOCKS5 listener moved to a port on the compose network, so the route provider can reach it.
+The copy keeps only the IPv4 entries of `Address` and `DNS` in `Interface` (#14). The route
+provider observes and pins a route's IPv4 exit, and a tunnel with an IPv6 address would reach
+dual-stack sites from that address instead. A config with IPv6 addresses only is left as it is.
 The configs hold private keys: they stay out of Git and images.
 
 Rules:
