@@ -19,6 +19,12 @@ from aiohttp import web
 from request_gateway.route_provider.vpn_hub.routes import VPNHubError
 from request_gateway.shared.http_json import error_response
 
+# The API's paths, the most specific first. ``api`` serves them all; naming them gives
+# the telemetry's spans and request metrics their endpoint (D-156). Any other path
+# goes to ``api`` too, which answers 404.
+PATHS = ('/v1/status', '/v1/providers/{name}/routes', '/v1/routes', '/v1/routes/next', '/v1/routes/watch',
+         '/v1/routes/{id}', '/v1/checks', '/v1/shutdown')
+
 
 class API:
     """The HTTP API of ``VPNHub``: ``run`` serves ``api_app``."""
@@ -109,6 +115,8 @@ class API:
     def api_app(self):
         # A provider's whole list of routes fits: a thousand routes are about 150 KiB.
         app = web.Application(client_max_size=1 << 20)
+        for path in PATHS:
+            app.router.add_route('*', path, self.api)
         app.router.add_route('*', '/{path:.*}', self.api)
         return app
 

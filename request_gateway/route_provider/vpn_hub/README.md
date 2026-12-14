@@ -24,6 +24,7 @@ session manager uses the same Hub and adds site and CAPTCHA state on top.
 - `route_stream.py`: the route list as a stream. `follow.py`: `RouteFollower`, a
   client's copy of the list kept up to date from that stream.
 - `lifetimes.py`: how long each service's routes live.
+- `telemetry.py`: the Hub's metrics for the shared telemetry (D-156).
 - `speed.py`: the bounded bandwidth probe.
 - `loop_watch.py`: records what blocks the event loop. `storage_io.py`: writes off the
   event loop. `runtime.py`: the lock that allows one Hub per state folder.
@@ -260,8 +261,11 @@ volume). It is never committed.
   page or CAPTCHA check here; the Hub's own checks cost nothing.
 - **Different IPs per site are the session manager's job** (D-038, D-154). `exclude` lets a
   client skip routes, services or IPs without the Hub knowing why (D-118).
-- **No telemetry or monitor of its own.** State is read through the API:
-  `/v1/status`, `/v1/routes` and the stream. Events go to stdout as JSON lines.
+- **Telemetry goes to the shared collector (D-156).** In the stack the Hub runs under
+  `opentelemetry-instrument` as `vpn-hub`: its routes by provider are metrics
+  (`telemetry.py`), its API's requests are spans, its events are logs. Without the
+  collector it runs the same. State can also be read through the API: `/v1/status`,
+  `/v1/routes` and the stream. Events go to stdout as JSON lines too.
 
 ## Resilience
 

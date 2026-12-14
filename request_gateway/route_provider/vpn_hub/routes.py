@@ -140,13 +140,14 @@ class RouteTable:
                 result['updated'] += 1
                 continue
             if current is not None:
-                self.retire_provider(current)
+                self.retire_provider(current, 'route_changed')
                 result['changed'] += 1
             else:
                 result['added'] += 1
             provider = Provider(config, ends=ends)
             self.providers[route_id] = provider
             added.append(provider)
+            self.telemetry.changed(name, 'added')
         self.pushed[name] = {'ids': set(fresh), 'heard_at': now}
         for provider in added:
             self.watch_route(provider)
@@ -201,12 +202,13 @@ class RouteTable:
             for route_id in sorted(heard['ids']):
                 provider = self.providers.get(route_id)
                 if provider is not None:
-                    self.retire_provider(provider)
+                    self.retire_provider(provider, 'provider_silent')
             jsonlog.event('hub', 'provider_silent', provider=name, routes=len(heard['ids']))
 
     def retire_provider(self, provider, reason='route_removed'):
         if self.providers.get(provider.id) is provider:
             del self.providers[provider.id]
+            self.telemetry.changed(provider.service, 'ended', reason)
         owner = self.pushed.get(provider.service)
         if owner is not None:
             owner['ids'].discard(provider.id)
@@ -344,15 +346,22 @@ class RouteTable:
         a client uses the route as long as it likes; the session manager keeps its own
         sessions of a site on different IPs. When one source has nothing, the next one in
         the route provider's order is asked."""
-        parameters = self.route_parameters(payload)
-        self.prune()
-        order = self.route_sources(parameters)
-        for index, name in enumerate(order):
-            try:
-                return self.next_listed_route(name, parameters['exclude'])
-            except VPNHubError as error:
-                if index + 1 == len(order) or error.status == 400:
-                    raise
+        try:
+            parameters = self.route_parameters(payload)
+            self.prune()
+            order = self.route_sources(parameters)
+            for index, name in enumerate(order):
+                try:
+                    route = self.next_listed_route(name, parameters['exclude'])
+                except VPNHubError as error:
+                    if index + 1 == len(order) or error.status == 400:
+                        raise
+                else:
+                    self.telemetry.handed_out(route['service'])
+                    return route
+        except VPNHubError as error:
+            self.telemetry.handed_out(error=error.code)
+            raise
 
     def next_listed_route(self, source, excluded):
         """Round robin over a source's listed routes, then again. In a round the routes

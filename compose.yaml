@@ -20,6 +20,25 @@
 # The gateway publishes no port: the edge holds it and forwards to every running
 # gateway container, so deploy.py can start a new gateway beside the old one.
 
+# OpenTelemetry to the shared collector on the host (D-156): the services that send it
+# run under opentelemetry-instrument, which reads these. With the collector down, or
+# OTEL_SDK_DISABLED=true, they run the same. TELEMETRY_ENVIRONMENT=test keeps a trial
+# run apart from production.
+x-telemetry: &telemetry
+  OTEL_RESOURCE_ATTRIBUTES: service.namespace=coding-agents,deployment.environment.name=${TELEMETRY_ENVIRONMENT:-prod},service.version=${RELEASE:-latest}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  # Seconds. The collector is on this host: an export slower than this means it is down.
+  # With the default 10 s, a stop waited 22 s on the last exports to a stopped collector.
+  OTEL_EXPORTER_OTLP_TIMEOUT: "2"
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: otlp
+  OTEL_BSP_SCHEDULE_DELAY: "1000"
+  OTEL_METRIC_EXPORT_INTERVAL: "5000"
+  OTEL_SEMCONV_STABILITY_OPT_IN: http
+  OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
+
 x-provider: &provider
   init: true
   read_only: true
@@ -156,7 +175,9 @@ services:
     # sends, VPN and Tor. The proxy takes the route id as its user name, no password.
     # The solver's entry is the pinggy service's. It depends on no provider: they
     # send their routes when it is up, so a provider update never restarts it.
-    command: ["python", "-m", "request_gateway.route_provider", "--config", "/var/lib/routes/stack-config.json"]
+    # "--" ends opentelemetry-instrument's own options: without it, it takes --config
+    # for its --configurator or --config_file and stops.
+    command: ["opentelemetry-instrument", "--", "python", "-m", "request_gateway.route_provider", "--config", "/var/lib/routes/stack-config.json"]
     init: true
     read_only: true
     cap_drop: [ALL]
@@ -167,7 +188,15 @@ services:
     ports:
       - "${BIND_IP:-127.0.0.1}:${HUB_PROXY_PORT:-18888}:18888"
       - "${BIND_IP:-127.0.0.1}:${HUB_API_PORT:-18889}:18889"
+    extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
+      <<: *telemetry
+      OTEL_SERVICE_NAME: vpn-hub
+      # Spans for the API's work: not the health probe, the providers' sends every 15 s
+      # or the stream, which lives as long as its follower.
+      OTEL_PYTHON_AIOHTTP_SERVER_EXCLUDED_URLS: v1/status,v1/providers/,v1/routes/watch
+      # The Hub's checks are its metrics (vpn_hub/telemetry.py), not spans.
+      OTEL_PYTHON_DISABLED_INSTRUMENTATIONS: requests,aiohttp-client
       HOME: /tmp
       VPN_HUB_HOST: 0.0.0.0
       # Providers' upstreams are their containers on gateway-net.

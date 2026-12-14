@@ -4,6 +4,7 @@
 !Dockerfile.gateway
 !ci/requirements-routes.txt
 !ci/requirements-gateway.txt
+!ci/requirements-telemetry.txt
 !docker/routes.json
 !docker/routes-stack.json
 
