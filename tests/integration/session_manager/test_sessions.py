@@ -16,8 +16,10 @@ from request_gateway.server import DRAINING_HEADER, build_app
 from request_gateway.session_manager.service import (ROUTES_SECONDS, SESSION_HEARTBEAT_SECONDS,
                                                      SessionService, SessionUnavailable)
 from request_gateway.session_manager.sites import SITES, Site, SiteAdapter, classify, within
+from request_gateway.session_manager.telemetry import SessionTelemetry
 
 from tests.support import FIXTURES
+from tests.support.telemetry import key, meter, points, spans
 from tests.unit.session_manager.test_resource_session import FakeAdapter, FakeHub, refusal
 
 FH = SITES['freelancehunt']
@@ -78,6 +80,7 @@ class FakeHandle:
         # A resolve borrows the session's own route and context.
         self.borrowed = context is not None
         self.route, self.context, self.closed, self.solved = route, context, False, False
+        self.solve_report = None   # as ResourceHandle's: the solve, if one was made
         world.made.append(self)
 
     async def open(self):
@@ -91,12 +94,16 @@ class FakeHandle:
         outcome = world.outcomes.pop(0) if world.outcomes else 'ok'
         if outcome == 'solved':
             self.solved = True
+            self.solve_report = {'service': 'fixture_solver', 'kind': 'cloudflare', 'seconds': 2.0,
+                                 'outcome': 'done', 'error': None}
             self.context['cookies'] = [{'name': 'cf_clearance', 'value': 'fresh', 'domain': '.example', 'path': '/'}]
             self.context['user_agent'] = 'Solver UA'
         elif outcome != 'ok':
             kind, _, rest = outcome.partition(':')
             if kind in ('solver', 'unsettled'):
                 code, _, vendor = rest.partition(':')
+                self.solve_report = {'service': 'fixture_solver', 'kind': 'cloudflare', 'seconds': 2.0,
+                                     'outcome': 'failed', 'error': code}
                 raise (SolverError if kind == 'solver' else SolverUnsettled)(code, provider_error=vendor or None)
             raise ResourceSessionError(outcome)
 
@@ -428,6 +435,73 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.world.now += 901
         self.assertEqual(await self.service.reap(), 1)
         self.assertTrue(self.world.made[-1].closed)
+
+
+class ServiceTelemetryTests(unittest.IsolatedAsyncioTestCase):
+    """The service counts sessions, challenges and solves, and an opening is a span (D-156)."""
+
+    def setUp(self):
+        self.world = World()
+        self.meter, self.reader = meter()
+        self.service = service_for(self.world, telemetry=SessionTelemetry(self.meter, prices={'fixture_solver': 0.5}))
+        self.spans = spans()
+        self.spans.clear()
+
+    async def report(self, session, body, status=200):
+        return await self.service.check(session['session_id'], url=FH_URL, status=status, headers={}, body=body)
+
+    def changes(self):
+        return {(dict(pairs)['gateway.session.state'], dict(pairs).get('gateway.session.reason')): count
+                for pairs, count in points(self.reader, 'gateway.session.changes').items()}
+
+    async def test_a_sessions_life_is_counted_with_its_reasons(self):
+        self.world.outcomes = ['resource_target_rejected']
+        session = await self.service.create('freelancehunt', renewed=True)
+        await self.report(session, FH_PAGE)
+        replaced = (await self.report(session, CF_BLOCK, 403))['session']
+        await self.service.close(replaced['session_id'])
+        self.assertEqual(self.changes(), {('failed', 'resource_target_rejected'): 1, ('created', 'client'): 2,
+                                          ('replaced', 'blocked'): 1, ('ended', 'replaced'): 1,
+                                          ('ended', 'closed'): 1})
+        self.assertEqual(points(self.reader, 'gateway.challenges'), {key(
+            {'gateway.site': 'freelancehunt', 'gateway.challenge.verdict': 'blocked',
+             'gateway.challenge.action': 'replace'}): 1})
+
+    async def test_a_solve_on_a_clients_url_is_counted_with_its_cost(self):
+        session = await self.service.create('freelancehunt')
+        await self.report(session, FH_PAGE)
+        self.world.outcomes = ['solved']
+        self.assertEqual((await self.report(session, FH_CHALLENGE, 403))['reason'], 'solved')
+        solve = {'gateway.site': 'freelancehunt', 'gateway.solver': 'fixture_solver',
+                 'gateway.captcha.kind': 'cloudflare', 'gateway.outcome': 'done'}
+        self.assertEqual(points(self.reader, 'gateway.captcha.solves'), {key(solve): 1})
+        self.assertEqual(points(self.reader, 'gateway.captcha.cost'),
+                         {key({'gateway.site': 'freelancehunt', 'gateway.solver': 'fixture_solver'}): 0.5})
+        self.assertEqual(points(self.reader, 'gateway.challenges'), {key(
+            {'gateway.site': 'freelancehunt', 'gateway.challenge.verdict': 'challenge',
+             'gateway.challenge.action': 'solve'}): 1})
+
+    async def test_reaping_says_why_a_session_ended(self):
+        self.world.route_seconds = 900
+        await self.service.create('freelancehunt')
+        self.world.route_seconds = None
+        await self.service.create('freelancehunt', renewed=True)
+        self.world.now += 901
+        self.assertEqual(await self.service.reap(), 2)
+        self.assertEqual({reason: count for (state, reason), count in self.changes().items() if state == 'ended'},
+                         {'route_ended': 1, 'holder_silent': 1})
+
+    async def test_an_opening_is_a_span_with_its_site_provider_and_outcome(self):
+        self.world.outcomes = ['resource_target_rejected']
+        await self.service.create('freelancehunt')
+        opened = [dict(span.attributes) for span in self.spans.get_finished_spans() if span.name == 'session open']
+        self.assertEqual([(span['gateway.site'], span['gateway.route.provider'], span['gateway.outcome'],
+                           span.get('error.type')) for span in opened],
+                         [('freelancehunt', 'fixture', 'failed', 'resource_target_rejected'),
+                          ('freelancehunt', 'fixture', 'done', None)])
+        # The route's proxy URL and exit IP stay out of the span.
+        self.assertNotIn('127.0.0.1:18888', repr(opened))
+        self.assertNotIn('10.0.0.', repr(opened))
 
 
 class HolderHeartbeatTests(unittest.IsolatedAsyncioTestCase):

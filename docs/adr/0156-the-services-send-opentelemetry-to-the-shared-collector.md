@@ -56,8 +56,32 @@ over them.
   container's health and restarts, is not the services' to send. With the collector down, a
   stopping service waits about 5 s for its last exports (`OTEL_EXPORTER_OTLP_TIMEOUT` of 2 s).
 
+## Amendments
+
+- **2026-12-14:** the request gateway sends too. A fetch is one trace: the API request, the
+  spans `session acquire`, `session open`, `challenge solve` and `page fetch`, and the calls to
+  the route provider and pinggy, which carry the trace on so the route provider's spans join it.
+  The URL of an API request keeps its route's template and the names of its parameters: a
+  session id opens the session, and a fetch's query holds the client's URL and key. A page
+  fetch names the site's host and path; a solver's request names its host, by hand, because the
+  `requests` instrumentation would record the key in CaptchaAI's poll URL. Nothing of a trace
+  goes to a site or a solver service. The gateway's metrics (`request_gateway/telemetry.py`,
+  `request_gateway/session_manager/telemetry.py`) count fetches, sessions by state and why they
+  ended, challenges, and solves with their time and, from `REQUEST_GATEWAY_SOLVE_PRICES`, cost.
+
 ## Verification
 
 - `tests/unit/route_provider/vpn_hub/test_telemetry.py` — `HubTelemetryTests` (the metrics),
   `ComposeTelemetryTests` (the route provider runs under `opentelemetry-instrument` as `vpn-hub`)
-- `tests/unit/shared/test_shared.py` — `JSONLogTests` (events reach `logging`)
+- `tests/unit/shared/test_shared.py` — `JSONLogTests` (events reach `logging`), `HTTPJSONSpanTests`
+  (a call between the services is a span that carries the trace on)
+- `tests/unit/test_telemetry.py` — `GatewayTelemetryTests` (the gateway's metrics),
+  `GatewaySpanTests` (a page fetch names host and path only), `ServerSpanTests` (an API request's
+  URL keeps its template and parameter names), `ComposeTelemetryTests` (the gateway runs under
+  `opentelemetry-instrument` as `request-gateway`)
+- `tests/unit/session_manager/test_telemetry.py` — `SessionTelemetryTests`, `SolvePricesTests`
+- `tests/integration/session_manager/test_sessions.py` — `ServiceTelemetryTests` (sessions,
+  challenges and solves counted, an opening without the route's address)
+- `tests/unit/session_manager/test_resolve_challenge.py` — `SolveTelemetryTests`
+- `tests/unit/human_emulator/test_solvers.py` —
+  `SolverTests.test_each_control_request_is_a_client_span_with_no_url_key_or_proxy`

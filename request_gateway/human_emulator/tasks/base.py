@@ -7,6 +7,10 @@ No credentials, proxy URLs or solution cookies are written to task state.
 
 A solve takes a slot (slots.py) and writes its receipt there before the POST; an
 unknown outcome left in a slot is kept (abandoned.py) and never sent again.
+
+Each control request is a CLIENT span that names the service and its host, never the
+URL: CaptchaAI's polls carry the key in the query (D-156). No ``traceparent`` goes to
+a service: it is not ours.
 """
 from contextlib import contextmanager
 from copy import copy
@@ -22,11 +26,15 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
 import requests
 
 from request_gateway.human_emulator.errors import SolverAttemptUnresolved, SolverError, SolverUnsettled
 from request_gateway.human_emulator.tasks.slots import SolverSlots, capacity
 from request_gateway.shared.http_retry import retry_after_seconds
+
+_TRACER = trace.get_tracer(__name__)
 
 
 def normalize_solution(result):
@@ -158,7 +166,7 @@ class _Solver:
         attempt = 0
         while True:
             try:
-                return self._request_once(method, endpoint, **kwargs)
+                return self._traced_request(method, endpoint, **kwargs)
             except SolverUnsettled as error:
                 if method != 'get' or not getattr(error, 'retryable_get', False):
                     raise
@@ -168,6 +176,18 @@ class _Solver:
                 delay = max(min(5 * 2 ** min(attempt, 2), 20), getattr(error, 'retry_after', 0))
                 self._wait(delay)
                 attempt += 1
+
+    def _traced_request(self, method, endpoint, **kwargs):
+        """One control request as a CLIENT span: the service, the host, the error code."""
+        verb = method.upper()
+        attributes = {'http.request.method': verb, 'server.address': urlsplit(endpoint).hostname or '',
+                      'gateway.solver': self.service}
+        with _TRACER.start_as_current_span(verb, kind=SpanKind.CLIENT, attributes=attributes) as span:
+            try:
+                return self._request_once(method, endpoint, **kwargs)
+            except SolverError as error:
+                span.set_attribute('error.type', str(error))
+                raise
 
     def _request_once(self, method, endpoint, **kwargs):
         remaining = self.deadline - self.clock()

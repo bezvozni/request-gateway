@@ -9,8 +9,14 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
+
+from opentelemetry.trace import SpanKind
+from opentelemetry.trace import StatusCode
 
 from request_gateway.shared import aio, domains, env, files, http_json, http_proxy, http_retry, jsonlog
+
+from tests.support.telemetry import spans
 
 
 def head(*lines):
@@ -123,6 +129,59 @@ class HTTPJSONTests(unittest.TestCase):
         self.assertEqual(json.loads(busy.body), {'error': 'no_healthy_provider'})
         wrong = http_json.error_response('invalid_request', 400)
         self.assertEqual((wrong.status, wrong.headers.get('Retry-After')), (400, None))
+
+
+class HTTPJSONSpanTests(unittest.TestCase):
+    """A call between our services is a CLIENT span that hands its trace on (D-156)."""
+
+    def setUp(self):
+        self.spans = spans()
+        self.spans.clear()
+
+    @staticmethod
+    def opener(status=200, error=None):
+        sent = {}
+
+        class Answer(io.BytesIO):
+            def __init__(self):
+                super().__init__(b'{"ok": true}')
+                self.status = status
+
+        class Opener:
+            def open(self, request, timeout):
+                sent.update(request.header_items())
+                if error is not None:
+                    raise error
+                return Answer()
+        return Opener(), sent
+
+    def test_a_call_is_named_by_its_template_and_carries_the_trace(self):
+        opener, sent = self.opener(status=201)
+        self.assertEqual(http_json.call(opener, 'DELETE', 'http://pinggy:18886/v1/grants/grant-secret', timeout=5,
+                                        template='/v1/grants/{id}'), {'ok': True})
+        span, = self.spans.get_finished_spans()
+        self.assertEqual((span.name, span.kind), ('DELETE /v1/grants/{id}', SpanKind.CLIENT))
+        self.assertEqual(dict(span.attributes), {
+            'http.request.method': 'DELETE', 'server.address': 'pinggy', 'server.port': 18886,
+            'url.template': '/v1/grants/{id}', 'http.response.status_code': 201})
+        # The called service continues this trace.
+        self.assertIn(format(span.context.trace_id, '032x'), sent['Traceparent'])
+
+    def test_an_error_answer_marks_the_span_with_its_status(self):
+        url = 'http://routes:18889/v1/routes/next'
+        opener, _ = self.opener(error=urllib.error.HTTPError(url, 503, 'busy', {}, io.BytesIO(b'{}')))
+        with self.assertRaises(urllib.error.HTTPError):
+            http_json.call(opener, 'POST', url, {}, timeout=5, template='/v1/routes/next')
+        span, = self.spans.get_finished_spans()
+        self.assertEqual((span.attributes['http.response.status_code'], span.attributes['error.type']), (503, '503'))
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+
+    def test_a_call_without_a_template_is_named_by_its_method_only(self):
+        opener, _ = self.opener()
+        http_json.call(opener, 'GET', 'http://routes:18889/v1/routes/route-secret', timeout=5)
+        span, = self.spans.get_finished_spans()
+        self.assertEqual(span.name, 'GET')
+        self.assertNotIn('route-secret', repr(dict(span.attributes)))
 
 
 class RetryAfterTests(unittest.TestCase):

@@ -34,6 +34,11 @@ class ResourceHandle:
     def solved(self):
         return bool(self.session.challenge_status['attempted'])
 
+    @property
+    def solve_report(self):
+        """The solve's service, protection, seconds, outcome and error code; None: no solve."""
+        return self.session.solve
+
     async def open(self):
         await self.session.open_async()
 

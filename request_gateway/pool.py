@@ -125,7 +125,7 @@ class SessionPool:
                             retire = expired
                 for session_id in retire:
                     try:
-                        await self.service.close(session_id)
+                        await self.service.close(session_id, reason='route_ending')
                     finally:
                         await self.give_back(session_id)
                 if nap is not None:
@@ -134,7 +134,7 @@ class SessionPool:
                     continue
                 if evict is not None:
                     try:
-                        await self.service.close(evict)
+                        await self.service.close(evict, reason='resting')
                     finally:
                         await self.give_back(evict)
                     continue
@@ -234,7 +234,7 @@ class SessionPool:
                     closing.append(session_id)
         for session_id in closing:
             try:
-                await self.service.close(session_id)
+                await self.service.close(session_id, reason='idle')
             finally:
                 await self.give_back(session_id)
         return len(closing)

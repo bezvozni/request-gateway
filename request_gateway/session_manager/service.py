@@ -36,10 +36,16 @@ its holder renews it (``heartbeat``; a ``check`` counts too): ``reap`` closes it
 site again. The window is the service's, the same for every client. A session with
 a ``check`` in progress is never closed for a missed beat: its holder is waiting for
 us. The gateway's own pool sessions have no window: their holder is this process.
+
+What it does goes to the shared telemetry (``telemetry.py``, D-156): each opening is the
+span ``session open``, and sessions created, replaced, ended (with why) or failed to
+open, the challenges it saw and the solves are counted.
 """
 import asyncio
 import secrets
 import time
+
+from opentelemetry import trace
 
 from request_gateway.checkers.throughput import Throughput
 from request_gateway.session_manager import policy
@@ -48,6 +54,7 @@ from request_gateway.session_manager.route_choice import RouteChoice, route_faul
 from request_gateway.session_manager.route_watch import ROUTES_SECONDS, SEEN_SECONDS, RouteWatch
 from request_gateway.session_manager.sites import SITES, classify, within
 from request_gateway.session_manager.solver_rotation import SolverRotation, _solver_order
+from request_gateway.session_manager.telemetry import SessionTelemetry
 
 # Callers and tests import these from here; they live in the parts above.
 __all__ = ('SessionService', 'SessionUnavailable', 'SESSION_HEARTBEAT_SECONDS', 'ROUTES_SECONDS',
@@ -55,6 +62,7 @@ __all__ = ('SessionService', 'SessionUnavailable', 'SESSION_HEARTBEAT_SECONDS', 
 
 # A client's session ends this long after its holder's last renewal.
 SESSION_HEARTBEAT_SECONDS = 15
+_TRACER = trace.get_tracer(__name__)
 
 
 class _Session:
@@ -94,7 +102,8 @@ class _Session:
 class SessionService:
     def __init__(self, hub=None, *, grants=None, make_handle=None, sites=None, ttl_seconds=900,
                  burn_seconds=1800, max_resolves=1, issue_attempts=3, wall_clock=time.time,
-                 solver_order=None, solver_failures_to_switch=2, solver_cooldown_seconds=1800):
+                 solver_order=None, solver_failures_to_switch=2, solver_cooldown_seconds=1800,
+                 telemetry=None):
         # The solver's way into a route: the pinggy service's client, which the
         # gateway gives. Without it a session's CAPTCHA cannot be solved.
         self.grants = grants
@@ -116,6 +125,7 @@ class SessionService:
                                        cooldown_seconds=solver_cooldown_seconds, wall_clock=wall_clock)
         self.watch = RouteWatch(hub, wall_clock=wall_clock)
         self.throughput = Throughput(wall_clock)   # what real traffic did per site and route
+        self.telemetry = telemetry or SessionTelemetry()
 
     @property
     def burned(self):
@@ -178,23 +188,39 @@ class SessionService:
         A failure the route is to blame for keeps the route out of the site's new
         sessions for ``burn_seconds``; the failure is raised."""
         service = self.rotation.choose(site)
-        handle = self.make_handle(site, site.check_url, hub=self.hub, grants=self.grants, domains=domains,
-                                  ttl_seconds=self.ttl_seconds, route=route, service=service)
-        try:
-            await handle.open()
-        except Exception as error:
-            self.rotation.outcome(site, service, error)
-            self.throughput.open_failed(site.name, route['id'], route.get('exit_ip'))
-            if route_fault(error):
-                self.routes.burn(site, route['id'])
-            raise
+        attributes = {'gateway.site': site.name, 'gateway.route.provider': route.get('service') or 'unknown',
+                      'gateway.solver': service}
+        with _TRACER.start_as_current_span('session open', attributes=attributes) as span:
+            handle = self.make_handle(site, site.check_url, hub=self.hub, grants=self.grants, domains=domains,
+                                      ttl_seconds=self.ttl_seconds, route=route, service=service)
+            try:
+                await handle.open()
+            except Exception as error:
+                code = error_code(error)
+                span.set_attributes({'gateway.outcome': 'failed', 'error.type': code})
+                self._count_solve(site, handle)
+                self.telemetry.changed(site.name, 'failed', code)
+                self.rotation.outcome(site, service, error)
+                self.throughput.open_failed(site.name, route['id'], route.get('exit_ip'))
+                if route_fault(error):
+                    self.routes.burn(site, route['id'])
+                raise
+            span.set_attribute('gateway.outcome', 'done')
+        self._count_solve(site, handle)
         self.rotation.outcome(site, service, solved=handle.solved)
         self.throughput.opened(site.name, *where(handle), handle.solved)
         session = _Session(secrets.token_hex(16), site, handle, domains, self.ttl_seconds,
                            self.wall_clock(), service=service,
                            heartbeat_seconds=SESSION_HEARTBEAT_SECONDS if renewed else None)
         self.sessions[session.id] = session
+        self.telemetry.changed(site.name, 'created', 'client' if renewed else 'pool')
         return session
+
+    def _count_solve(self, site, handle):
+        """Count the solve ``handle`` made, if it made one."""
+        report = getattr(handle, 'solve_report', None)
+        if report:
+            self.telemetry.solved(site.name, report)
 
     def first_checks_due(self):
         """``(site, route)`` for each route listed for the first time, once per site it serves."""
@@ -226,6 +252,7 @@ class SessionService:
                                        resolves=session.resolves, max_resolves=self.max_resolves)
         if state is not None:
             self.throughput.verdict(session.site.name, *where(session.handle), state, reason)
+            self.telemetry.challenged(session.site.name, state, action)
         if action == policy.CONTINUE:
             session.clean_since_vouch += 1
             return {'action': 'continue', 'reason': reason}
@@ -252,9 +279,11 @@ class SessionService:
         try:
             await handle.open()
         except Exception as error:
+            self._count_solve(session.site, handle)
             self.rotation.outcome(session.site, session.service, error)
             return None, error
         else:
+            self._count_solve(session.site, handle)
             self.rotation.outcome(session.site, session.service, solved=handle.solved)
             return session.handle.snapshot(), None
         finally:
@@ -266,7 +295,8 @@ class SessionService:
     async def _replace(self, session, reason, *, burn=True):
         if burn:
             self.routes.burn(session.site, session.route_id)
-        await self.close(session.id)
+        self.telemetry.changed(session.site.name, 'replaced', reason)
+        await self.close(session.id, reason='replaced')
         try:
             new = await self.create(session.site.name,
                                     domains=tuple(d for d in session.domains if d not in session.site.domains),
@@ -276,10 +306,12 @@ class SessionService:
         return {'action': 'replaced', 'reason': reason, 'session': new}
 
     # --- end -----------------------------------------------------------------------
-    async def close(self, session_id):
+    async def close(self, session_id, *, reason='closed'):
+        """End a session; ``reason`` says why: ``closed`` by its holder, ``idle``, ..."""
         session = self.sessions.pop(session_id, None)
         if session is None:
             return False
+        self.telemetry.changed(session.site.name, 'ended', reason)
         try:
             await session.handle.close()
         except Exception:
@@ -304,10 +336,16 @@ class SessionService:
         renewing them."""
         now = self.wall_clock()
         moved = await self.watch.moved(self.sessions, now)
-        ended = [sid for sid, session in self.sessions.items()
-                 if sid in moved or self._route_over(session, now) or self._holder_silent(session, now)]
-        for session_id in ended:
-            await self.close(session_id)
+        ended = {}
+        for session_id, session in self.sessions.items():
+            if session_id in moved:
+                ended[session_id] = 'route_changed'
+            elif self._route_over(session, now):
+                ended[session_id] = 'route_ended'
+            elif self._holder_silent(session, now):
+                ended[session_id] = 'holder_silent'
+        for session_id, reason in ended.items():
+            await self.close(session_id, reason=reason)
         return len(ended)
 
     @staticmethod
@@ -323,7 +361,7 @@ class SessionService:
     async def close_all(self):
         self.watch.close()
         for session_id in list(self.sessions):
-            await self.close(session_id)
+            await self.close(session_id, reason='shutdown')
 
     def list(self):
         return [session.view(private=False) for session in self.sessions.values()]

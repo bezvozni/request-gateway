@@ -171,8 +171,8 @@ are in [README.md](README.md) and [DEPLOY.md](DEPLOY.md).
 ├── deploy.py, deployment/      deploy: deploy.py is the command line (DEPLOY.md), deployment/ has images, system, manager
 ├── tests/                      the tests: unit/, integration/, container/ (smoke scripts for the images), support/, fixtures/
 └── request_gateway/            the gateway's Python package
-    ├── server.py, gateway.py, pool.py, pacing.py, errors.py, client.py, check.py, conventions.py (conventions check)
-    ├── session_manager/        session manager: service.py (route_choice.py, solver_rotation.py, route_watch.py, errors.py), policy.py, sites.py, handle.py, resource_*.py, resources/
+    ├── server.py, gateway.py, pool.py, pacing.py, errors.py, telemetry.py, client.py, check.py, conventions.py (conventions check)
+    ├── session_manager/        session manager: service.py (route_choice.py, solver_rotation.py, route_watch.py, errors.py, telemetry.py), policy.py, sites.py, handle.py, resource_*.py, resources/
     ├── route_provider/         route provider: __main__.py (entry), sources.py (choice of source), network.py, providers/, vpn_hub/, tor/
     ├── human_emulator/         the solver
     ├── checkers/               checks: throughput; classifiers of a site's answer: challenges
@@ -188,7 +188,7 @@ client is the gateway's. `check.py` enforces the rule (`ALLOWED` in
 
 | Layer | Where | What it does |
 |---|---|---|
-| Request gateway | `request_gateway/`: `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `errors.py`, `client.py` | The HTTP API. `GET /v1/fetch?url=`: give a URL, get the page (`gateway.py`). The pool decides which session serves a request (`pool.py`); pacing decides when a request may go, with pauses per site and IP (`pacing.py`). A one-file SDK. The contract is in `README.md` |
+| Request gateway | `request_gateway/`: `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `errors.py`, `telemetry.py`, `client.py` | The HTTP API. `GET /v1/fetch?url=`: give a URL, get the page (`gateway.py`). The pool decides which session serves a request (`pool.py`); pacing decides when a request may go, with pauses per site and IP (`pacing.py`). A one-file SDK. The contract is in `README.md` |
 | Session manager | `request_gateway/session_manager/` | **A session** is a route plus cookies and a User-Agent: open a site on a route, recognise and solve a CAPTCHA, replace a session (`service.py`; route choice `route_choice.py`, solver choice `solver_rotation.py`, watching routes and the first checks of new ones `route_watch.py`; rules `policy.py`, sites `sites.py`, the solver on the sites `solving.py`). The loop "check the page → solve → check again" (`resource_session.py`, `resource_http.py`); per-site rules in `resources/<upwork\|fiverr>/`. Journal: `session_manager/README.md` |
 | Checkers | `request_gateway/checkers/` | What a route can do for a site: `throughput` (what real requests did). The classifiers the session manager reads a site's answer with, after the site's rules from `session_manager/resources`: a protection's challenge or block, not the page's content. `challenges`: `classify_page` (CAPTCHA and browser-challenge marks on a page), `page_challenge` (Freelancehunt's page), `ChallengeHTML` and `google_gate` (Google's gates). They hold no routes or sessions. The Hub measures a route's IP, latency and speed itself (`vpn_hub/speed.py`) |
 | Route provider | `request_gateway/route_provider/` | **Routes**: checked exit IPs, handed out in turn. Each round starts with the routes of the services whose routes live shortest, each group from the lowest latency; nobody leases a route. The modules `vpn_hub/` and `tor/` talk only through the interface; do not build Tor into the Hub (D-124). Knows nothing about sites or CAPTCHAs |

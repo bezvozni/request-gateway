@@ -3,9 +3,14 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from urllib.parse import urlsplit
+
+from opentelemetry.trace import SpanKind
 
 from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
 from request_gateway import CaptchaAISolver, ImpulseSolver
+
+from tests.support.telemetry import spans
 
 
 class Clock:
@@ -65,6 +70,21 @@ class SolverTests(unittest.TestCase):
     def make(self, cls, session, timeout=240):
         return cls(self.key, session=session, state_dir=self.root, timeout=timeout,
                    clock=self.clock, sleep=self.clock.sleep)
+
+    def test_each_control_request_is_a_client_span_with_no_url_key_or_proxy(self):
+        """CaptchaAI's polls carry the key in the query: a span names the host only (D-156)."""
+        exporter = spans()
+        exporter.clear()
+        ready = Response({'status': 1, 'result': 'fake-clearance', 'user_agent': 'Test UA'})
+        api = Session([Response({'status': 1, 'request': '12345'})], [ready])
+        self.make(CaptchaAISolver, api).solve('https://www.upwork.com/jobs/~1', self.proxy)
+        host = urlsplit(api.calls[0][1]).hostname
+        made = exporter.get_finished_spans()
+        self.assertEqual([(span.name, span.kind, dict(span.attributes)) for span in made], [
+            (verb, SpanKind.CLIENT, {'http.request.method': verb, 'server.address': host,
+                                     'gateway.solver': 'captcha_ai'}) for verb in ('POST', 'GET')])
+        for secret in (self.key, 'fake-password', 'jobs/~1'):
+            self.assertNotIn(secret, repr([(span.attributes, span.events) for span in made]))
 
     def test_captchaai_submits_once_and_polls_with_documented_fields(self):
         ready = Response({'status': 1, 'result': 'fake-clearance', 'user_agent': 'Test UA'})
