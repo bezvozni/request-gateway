@@ -5,6 +5,9 @@ session checks that its route is still listed with the same exit IP and proxy be
 and after every step, and nothing is released at the end. A session opens once
 (``open_async``), solving a CAPTCHA if the page asks for one, and closes once
 (``close_async``); a re-solve opens a new session on the same route and context.
+
+A solve is the span ``challenge solve`` (site, service, protection, outcome) and leaves
+its ``solve`` report, which the session service counts (D-156).
 """
 import asyncio
 import inspect
@@ -15,9 +18,14 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from opentelemetry import trace
+
 from request_gateway.route_provider.vpn_hub.client import VPNHubClient
+from request_gateway.session_manager.errors import error_code
 from request_gateway.shared.aio import complete
 from request_gateway.shared.domains import under_any
+
+_TRACER = trace.get_tracer(__name__)
 
 
 class ResourceSessionError(RuntimeError):
@@ -70,6 +78,8 @@ class ResourceSession:
         self.checked_at, self.reason = None, None
         self._managed = None
         self._solve_started = False
+        # The solve's service, protection, seconds, outcome and error code; None: no solve.
+        self.solve = None
 
     def __repr__(self):
         return f'<ResourceSession ready={self.status["ready"]} closed={self._closed}>'
@@ -260,14 +270,31 @@ class ResourceSession:
         self._managed.deadline = min(self._managed.deadline, self._deadline)
 
     async def _solve_target(self, challenge_html=None):
-        await self._prepare_managed()
-        # Optional input of solvers that accept the challenge page (CapSolver html).
-        solver = getattr(self._managed, 'solver', None)
-        if solver is not None and hasattr(solver, 'challenge_html'):
-            solver.challenge_html = challenge_html
-        self._solve_started = True
-        await self._managed.solve_async(self.adapter.target_url)
-        self._limit(self.wall_clock()+max(0, self._managed.deadline-self._managed.clock()))
+        started = self.clock()
+        report = self.solve = {'service': getattr(self.adapter, 'solver_service', None), 'kind': None,
+                               'seconds': None, 'outcome': 'failed', 'error': None}
+        with _TRACER.start_as_current_span('challenge solve', attributes={'gateway.site': self.resource}) as span:
+            try:
+                await self._prepare_managed()
+                # Optional input of solvers that accept the challenge page (CapSolver html).
+                solver = getattr(self._managed, 'solver', None)
+                report['service'] = getattr(solver, 'service', None) or report['service']
+                report['kind'] = getattr(solver, 'challenge_type', None)
+                if solver is not None and hasattr(solver, 'challenge_html'):
+                    solver.challenge_html = challenge_html
+                self._solve_started = True
+                await self._managed.solve_async(self.adapter.target_url)
+                self._limit(self.wall_clock()+max(0, self._managed.deadline-self._managed.clock()))
+                report['outcome'] = 'done'
+            except BaseException as error:
+                report['error'] = error_code(error)
+                span.set_attribute('error.type', report['error'])
+                raise
+            finally:
+                report['seconds'] = max(0.0, self.clock() - started)
+                span.set_attributes({'gateway.solver': report['service'] or 'unknown',
+                                     'gateway.captcha.kind': report['kind'] or 'unknown',
+                                     'gateway.outcome': report['outcome']})
 
     async def _close_impl(self):
         if self._closed:

@@ -15,8 +15,10 @@ class PinggyClient:
         self.api_url = (api_url or os.environ.get('PINGGY_URL') or DEFAULT_API_URL).rstrip('/')
         self.opener = http_json.opener()
 
-    def call(self, method, path, payload=None, *, timeout=30):
-        return http_json.call(self.opener, method, self.api_url + path, payload, timeout=timeout)
+    def call(self, method, path, payload=None, *, timeout=30, template=None):
+        """``template``: the path with ``{id}`` for an id, which names the call's span."""
+        return http_json.call(self.opener, method, self.api_url + path, payload, timeout=timeout,
+                              template=template or path)
 
     def grant(self, route_id, domains, seconds=600):
         """The solver's way into ``route_id`` through the entry, for one solve:
@@ -28,7 +30,8 @@ class PinggyClient:
                                                 'seconds': int(seconds)})
 
     def revoke(self, grant_id):
-        return self.call('DELETE', '/v1/grants/' + quote(grant_id, safe=''), timeout=10)
+        return self.call('DELETE', '/v1/grants/' + quote(grant_id, safe=''), timeout=10,
+                         template='/v1/grants/{id}')
 
     def status(self):
         return self.call('GET', '/v1/status', timeout=10)

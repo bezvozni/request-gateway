@@ -23,7 +23,7 @@ All code is in the Python package `request_gateway/`.
 
 | Layer | Where | What it does |
 |---|---|---|
-| Request gateway | `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `client.py` | The HTTP API on port `18890`. `GET /v1/fetch?url=` returns a page. Keeps a pool of sessions per site and the pauses between requests. `client.py` is a one-file SDK for collectors. |
+| Request gateway | `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `telemetry.py`, `client.py` | The HTTP API on port `18890`. `GET /v1/fetch?url=` returns a page. Keeps a pool of sessions per site and the pauses between requests. `client.py` is a one-file SDK for collectors. |
 | Session manager | `session_manager/` | A session is a route plus cookies and a User-Agent. Opens a site on a route, recognises and solves a CAPTCHA, replaces a session that was blocked. Per-site settings in `sites.py`, per-site rules in `resources/`. |
 | Route provider | `route_provider/` | Routes: checked exit IPs from the VPN providers and Tor, behind one HTTP proxy (`18888`) and one API (`18889`). Knows nothing about sites. |
 | VPN providers | `route_provider/providers/<name>/`, `route_provider/tor/` | One container per provider (Opera, Psiphon, hide.me, Proton, Cloudflare WARP, Tor). Each runs its clients and sends its list of routes to the route provider. |

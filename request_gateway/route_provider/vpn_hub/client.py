@@ -70,8 +70,10 @@ class VPNHubClient:
             return [self._relocate(v) for v in value]
         return value
 
-    def call(self, method, path, payload=None, *, timeout=50):
-        return self._relocate(http_json.call(self.opener, method, self.api_url + path, payload, timeout=timeout))
+    def call(self, method, path, payload=None, *, timeout=50, template=None):
+        """``template``: the path with ``{id}`` for an id, which names the call's span."""
+        return self._relocate(http_json.call(self.opener, method, self.api_url + path, payload, timeout=timeout,
+                                             template=template or path))
 
     # --- routes ----------------------------------------------------------------
     def next(self, *, exclude=(), domains=(), source=None):
@@ -148,7 +150,8 @@ class VPNHubClient:
     def route(self, route_id):
         """One listed route, or None when it is not listed (gone or unhealthy)."""
         try:
-            return self.call('GET', '/v1/routes/' + quote(route_id, safe=''), timeout=10)
+            return self.call('GET', '/v1/routes/' + quote(route_id, safe=''), timeout=10,
+                             template='/v1/routes/{id}')
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 raise

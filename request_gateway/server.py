@@ -39,6 +39,11 @@ Loopback only and without authentication, like the Hub API: a session's answer
 carries its route's proxy URL and cookies, so this port must never be exposed.
 Request bodies, proxy URLs and cookies are never logged.
 
+Telemetry (D-156): under ``opentelemetry-instrument`` each API request is a SERVER span
+named by its route. Its URL would name a session id, which lets anyone use the session,
+and a fetch's URL and key: ``url.path`` keeps the route's template and ``url.query``
+only the names of the parameters. The loop refreshes the gauges every second.
+
     python -X utf8 -B -m request_gateway.server
 
 REQUEST_GATEWAY_PORT picks another port (default 18890), for example a development
@@ -50,6 +55,7 @@ import json
 import os
 
 from aiohttp import web
+from opentelemetry import trace
 
 from request_gateway.gateway import FetchFailed, Gateway
 from request_gateway.pinggy.client import PinggyClient
@@ -76,6 +82,18 @@ def _loopback(request):
         return ipaddress.ip_address(request.remote or '').is_loopback
     except ValueError:
         return False
+
+
+@web.middleware
+async def _private_url(request, handler):
+    """Keep the SERVER span's URL to its template and parameter names (see the module)."""
+    span = trace.get_current_span()
+    if span.is_recording():
+        resource = getattr(request.match_info.route, 'resource', None)
+        span.set_attribute('url.path', getattr(resource, 'canonical', None) or '')
+        if request.query_string:
+            span.set_attribute('url.query', '&'.join(f'{name}=REDACTED' for name in dict.fromkeys(request.query)))
+    return await handler(request)
 
 
 def _error(status, code, **extra):
@@ -233,7 +251,7 @@ def build_app(service, gateway=None, *, stop=None):
     async def close(request):
         return web.json_response({'closed': await service.close(request.match_info['session_id'])})
 
-    app = web.Application(client_max_size=BODY_LIMIT, middlewares=[drain])
+    app = web.Application(client_max_size=BODY_LIMIT, middlewares=[_private_url, drain])
     app.add_routes(routes)
     app['stop'] = stop
     app['drain'] = begin_drain
@@ -249,6 +267,8 @@ async def _reaper(service, stop, gateway=None):
             if gateway is not None:
                 await gateway.release_idle()
                 gateway.check_new_routes()
+                gateway.telemetry.refresh(gateway)
+            service.telemetry.refresh(service)
 
 
 def listen_port(port=None):

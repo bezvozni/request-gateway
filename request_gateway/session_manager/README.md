@@ -27,6 +27,7 @@ knows no site: `solving.py` binds it to the sites in `resources/`.
 | `route_choice.py` | `RouteChoice`: which route a new session of a site gets; whose fault a failure is |
 | `solver_rotation.py` | `SolverRotation`: which CAPTCHA service a new session of a site gets |
 | `route_watch.py` | `RouteWatch`: the route provider's list as the service follows it |
+| `telemetry.py` | `SessionTelemetry`: sessions, challenges, solves and their cost for the shared telemetry (D-156) |
 | `policy.py` | `decide`: what to do with a classified client response |
 | `sites.py` | `SITES`, `Pacing`, `classify`, `within`, `SiteAdapter` |
 | `handle.py` | `ResourceHandle`: one `ResourceSession` of a site URL on a route |

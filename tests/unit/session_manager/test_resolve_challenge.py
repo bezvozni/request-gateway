@@ -6,12 +6,16 @@ context stays the old session's.
 """
 import asyncio
 from copy import deepcopy
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+from opentelemetry.trace import StatusCode
 
 from request_gateway.human_emulator.errors import SolverUnsettled
 from request_gateway.session_manager.resource_session import ResourceSession, ResourceSessionError
 
+from tests.support.telemetry import spans
 from tests.unit.session_manager.test_resource_session import Clock, FakeAdapter, FakeHub
 
 
@@ -183,6 +187,62 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
                 finish.set()
         self.assertTrue(context['closed'])
         self.assertEqual(len(self.submissions), 1)
+
+
+class SolveTelemetryTests(unittest.IsolatedAsyncioTestCase):
+    """A solve is the span ``challenge solve`` and leaves a report the service counts (D-156)."""
+
+    # The same route, context and fake managed session as the re-solve tests.
+    setUp, session, managed = ResolveChallengeTests.setUp, ResolveChallengeTests.session, ResolveChallengeTests.managed
+
+    def solving(self, on_submit=None):
+        base = self.managed(on_submit)
+
+        class Managed(base):
+            solver = SimpleNamespace(service='capzy', challenge_type='perimeterx')
+        return Managed
+
+    def solve_span(self):
+        found = [span for span in spans().get_finished_spans() if span.name == 'challenge solve']
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    async def test_a_solve_reports_its_service_kind_time_and_outcome(self):
+        spans().clear()
+        self.adapter.accepted = False
+
+        def submit():
+            self.clock.now += 7
+        with patch('request_gateway.human_emulator.session.ManagedSession', self.solving(submit)):
+            session = await self.session().open_async()
+        self.assertEqual(session.solve, {'service': 'capzy', 'kind': 'perimeterx', 'seconds': 7.0,
+                                         'outcome': 'done', 'error': None})
+        span = self.solve_span()
+        self.assertEqual({name: span.attributes[name] for name in (
+            'gateway.site', 'gateway.solver', 'gateway.captcha.kind', 'gateway.outcome')},
+            {'gateway.site': 'fixture-resource', 'gateway.solver': 'capzy', 'gateway.captcha.kind': 'perimeterx',
+             'gateway.outcome': 'done'})
+
+    async def test_a_failed_solve_reports_its_code(self):
+        spans().clear()
+        self.adapter.accepted = False
+
+        def submit():
+            raise SolverUnsettled('capzy_task_failed')
+        session = self.session()
+        with patch('request_gateway.human_emulator.session.ManagedSession', self.solving(submit)):
+            with self.assertRaises(Exception):
+                await session.open_async()
+        self.assertEqual((session.solve['outcome'], session.solve['error']), ('failed', 'capzy_task_failed'))
+        span = self.solve_span()
+        self.assertEqual((span.attributes['gateway.outcome'], span.attributes['error.type']),
+                         ('failed', 'capzy_task_failed'))
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+
+    async def test_no_solve_no_report(self):
+        with patch('request_gateway.human_emulator.session.ManagedSession', self.solving()):
+            session = await self.session().open_async()
+        self.assertIsNone(session.solve)
 
 
 if __name__ == '__main__':

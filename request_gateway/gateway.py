@@ -25,6 +25,11 @@ goes on from another IP within its attempts and wait. When none can serve, the
 client gets ``503 rate_limited`` with ``retry_after``: seconds until the first
 of the site's IPs resting for that host may send again, the same for every
 client and key.
+
+The shared telemetry (``telemetry.py``, D-156) counts each fetch by site and outcome.
+Taking a session is the span ``session acquire``; each request to the site is the CLIENT
+span ``page fetch``, named by the host and path only: a query may carry a site's token.
+Nothing of the trace goes to a site: it gets the same request as without telemetry.
 """
 import asyncio
 import base64
@@ -33,11 +38,17 @@ import re
 import time
 from urllib.parse import urlsplit
 
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
+from opentelemetry.trace import Status
+from opentelemetry.trace import StatusCode
+
 from request_gateway.errors import FetchFailed
 from request_gateway.pacing import TOO_MANY_REQUESTS, Pacer
 from request_gateway.pool import SessionPool
 from request_gateway.session_manager.sites import within
 from request_gateway.shared.http_retry import retry_after_seconds
+from request_gateway.telemetry import GatewayTelemetry, error_type
 
 TEXT_TYPES = ('text/', 'json', 'xml', 'javascript')
 BODY_LIMIT = 50 * 1024 * 1024
@@ -57,6 +68,7 @@ RANGE_ENCODING = 'identity;q=1, *;q=0'
 IDLE_SECONDS = 15
 # First checks of new routes that run at once; the others wait their turn.
 FIRST_CHECK_WORKERS = 2
+_TRACER = trace.get_tracer(__name__)
 
 
 def dropped_reason(check_reason):
@@ -100,8 +112,10 @@ def retry_after(headers, now, limit):
 
 class Gateway:
     def __init__(self, service, *, max_sessions_per_site=8, attempts=3, request_timeout=40,
-                 wait_seconds=120, min_route_seconds=120, get=None, wall_clock=time.time, nap=None):
+                 wait_seconds=120, min_route_seconds=120, get=None, wall_clock=time.time, nap=None,
+                 telemetry=None):
         self.service = service
+        self.telemetry = telemetry or GatewayTelemetry()
         self.attempts = attempts
         self.request_timeout, self.wait_seconds = request_timeout, wait_seconds
         self.wall_clock = wall_clock
@@ -227,19 +241,53 @@ class Gateway:
         return response.status_code, str(response.url), dict(response.headers), content
 
     async def _get(self, session_id, url, extra):
-        context = self.service.sessions[session_id].handle.context
+        session = self.service.sessions[session_id]
+        parts = urlsplit(url)
+        attributes = {'http.request.method': 'GET', 'server.address': parts.hostname or '',
+                      'url.scheme': parts.scheme, 'url.path': parts.path or '/',
+                      'gateway.site': session.site.name,
+                      'gateway.route.provider': session.handle.route.get('service') or 'unknown'}
+        with _TRACER.start_as_current_span('page fetch', kind=SpanKind.CLIENT, attributes=attributes) as span:
+            try:
+                answer = await asyncio.to_thread(self.get, session.handle.context, url, self.request_timeout, extra)
+            except FetchFailed as error:
+                span.set_attribute('error.type', error_type(error.code))
+                raise
+            except Exception as error:
+                # Only the class: a client's error text may name the proxy.
+                span.set_attribute('error.type', type(error).__name__)
+                raise FetchFailed('request_failed:' + type(error).__name__) from None
+            span.set_attribute('http.response.status_code', answer[0])
+            if answer[0] >= 400:
+                span.set_attribute('error.type', str(answer[0]))
+                span.set_status(Status(StatusCode.ERROR))
+            return answer
+
+    async def _take(self, site, key, host, deadline):
+        """A session for the request (``pool.take``) as the span ``session acquire``."""
+        attributes = {'gateway.site': site.name, 'gateway.keyed': key is not None}
+        with _TRACER.start_as_current_span('session acquire', attributes=attributes) as span:
+            try:
+                session_id = await self.pool.take(site, key, host, deadline)
+            except FetchFailed as error:
+                span.set_attribute('error.type', error_type(error.code))
+                raise
+            session = self.service.sessions.get(session_id)
+            if session is not None:
+                span.set_attribute('gateway.route.provider', session.handle.route.get('service') or 'unknown')
+            return session_id
+
+    def _site_name(self, url):
         try:
-            return await asyncio.to_thread(self.get, context, url, self.request_timeout, extra)
+            return self.site_for(url).name
         except FetchFailed:
-            raise
-        except Exception as error:
-            raise FetchFailed('request_failed:' + type(error).__name__) from None
+            return 'unknown'
 
     async def fetch(self, url, *, key=None, headers=None):
         """``headers``: the client's extra request headers (see ``request_headers``).
 
         A request with a ``key`` is its holder's beat: the key lives while they come."""
-        with self.pool.key_request(key):
+        with self.pool.key_request(key), self.telemetry.request(self._site_name(url)):
             return await self._fetch(url, key=key, headers=headers)
 
     async def _fetch(self, url, *, key=None, headers=None):
@@ -251,7 +299,7 @@ class Gateway:
         site = self.site_for(url)
         host = urlsplit(url).hostname
         deadline = self.wall_clock() + self.wait_seconds
-        session_id = await self.pool.take(site, key, host, deadline)
+        session_id = await self._take(site, key, host, deadline)
         replaced = solved = False
         dropped = None             # why the last session was solved, replaced or left
         try:
@@ -288,7 +336,7 @@ class Gateway:
                         left = session_id
                         await self.pool.give_back(session_id)
                         session_id = None
-                        session_id = await self.pool.take(site, key, host, deadline)
+                        session_id = await self._take(site, key, host, deadline)
                         # A key may wait out a short rest on its own session.
                         replaced = replaced or session_id != left
                         continue

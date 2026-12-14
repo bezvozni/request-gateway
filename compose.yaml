@@ -270,8 +270,19 @@ services:
     # docker stop drains: no new work, the current requests finish. A CAPTCHA solve
     # alone may take 240 s; deploy.py gives an old gateway the same time.
     stop_grace_period: 600s
+    # The image's command under the OpenTelemetry launcher (D-156); `--` ends its options.
+    command: ["opentelemetry-instrument", "--", "python", "-X", "utf8", "-B", "-m", "request_gateway.server"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
+      <<: *telemetry
+      OTEL_SERVICE_NAME: request-gateway
+      # Not the health probe every 15 s or a client's renewal every 10 s.
+      OTEL_PYTHON_AIOHTTP_SERVER_EXCLUDED_URLS: v1/health,v1/sessions/heartbeat
+      # requests: the solvers' control calls, whose URL may carry a key (CaptchaAI's polls);
+      # their own spans name the host only (human_emulator/tasks/base.py).
+      OTEL_PYTHON_DISABLED_INSTRUMENTATIONS: requests,aiohttp-client
+      # USD per solve by service for gateway.captcha.cost, e.g. capzy=0.0012,captcha_ai=0.
+      REQUEST_GATEWAY_SOLVE_PRICES: ${REQUEST_GATEWAY_SOLVE_PRICES:-}
       REQUEST_GATEWAY_VERSION: ${RELEASE:-latest}
       REQUEST_GATEWAY_STATE_DIR: /app/request_gateway/session_manager/state
       # The route provider gives every route, VPN or Tor, and chooses which.
