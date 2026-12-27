@@ -51,6 +51,12 @@ SITES = {site.name: site for site in (
     # The values the collectors paced themselves with (fl-curiosity upwork/polite.py RateGate).
     Site('upwork', upwork.domains, upwork.prepare_url,
          pacing=Pacing(per_ip_seconds=15, site_seconds=1, penalty_seconds=120, penalty_max_seconds=1800)),
+    # Freelancehunt's public API answers without a challenge while its pages ask for one, so it
+    # is a site of its own: its sessions never wait for a paid solve. It stands before
+    # `freelancehunt`, whose domains cover this host too: the first match wins.
+    Site('freelancehunt-api', ('api.freelancehunt.com',),
+         'https://api.freelancehunt.com/v2/projects?page%5Bsize%5D=1', solvable=False,
+         pacing=Pacing(per_ip_seconds=5, site_seconds=1, penalty_seconds=1800, penalty_max_seconds=1800)),
     # No resource policy (resources/freelancehunt holds only its solver entry), so its
     # Cloudflare type is named here.
     # Pacing: the collectors' values (fl-curiosity freelancehunt/internals/polite.py).

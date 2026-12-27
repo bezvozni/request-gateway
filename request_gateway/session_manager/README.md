@@ -249,8 +249,12 @@ resource's policy (`check_response`) before it.
 |---|---|---|---|---|
 | `fiverr` | `www.fiverr.com`, `fiverr.com`, `fiverr-res.cloudinary.com` (gig media) | a video-editing category page | PerimeterX (resource policy) | no spacing |
 | `upwork` | `www.upwork.com`, `upwork.com` | a freelance-jobs page | Cloudflare (resource policy) | 15 s per IP, 1 s per site |
+| `freelancehunt-api` | `api.freelancehunt.com` | one project of the public feed | none: the API shows no challenge | 5 s per IP, 1 s per site |
 | `freelancehunt` | `freelancehunt.com` | the home page | Cloudflare, named in `sites.py` | 5 s per IP, 1 s per site |
 | `trends` | `trends.google.com`, `google.com` | Trends for `geo=US` | none: a challenged route is replaced | no spacing |
+
+A URL belongs to the first site in this order whose domains cover its host, so
+`api.freelancehunt.com` is `freelancehunt-api`, not `freelancehunt`.
 
 The pacing values are the ones the collectors used for these sites; the gateway's pacer
 (`request_gateway/pacing.py`) applies them. `sites.classify` reads Google's gates for Google hosts

@@ -116,7 +116,8 @@ POST /v1/fetch
 
 The site is chosen by the URL's domain. Supported sites (`session_manager/sites.py`):
 `fiverr` (including its media on `fiverr-res.cloudinary.com`), `upwork`,
-`freelancehunt` and `trends` (Google Trends). A URL of any other site gets
+`freelancehunt`, `freelancehunt-api` (its public API, which needs no CAPTCHA) and `trends`
+(Google Trends). A URL of any other site gets
 `400 unknown_site`.
 
 Every answer has exactly one `outcome`:
@@ -155,7 +156,7 @@ settings are per site (`Pacing` in `session_manager/sites.py`):
 | Site | Between requests on one IP | Between requests to the site | Rest after a 429 | Growth |
 |---|---|---|---|---|
 | `upwork` | 15 s | 1 s | 120 s | doubles with each 429 in a row, up to 30 min |
-| `freelancehunt` | 5 s | 1 s | 30 min | — |
+| `freelancehunt`, `freelancehunt-api` | 5 s | 1 s | 30 min | — |
 | `fiverr`, `trends` | — | — | 120 s | doubles, up to 30 min |
 
 - A `Retry-After` (seconds or a date) is honoured, up to one hour.
