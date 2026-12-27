@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from opentelemetry.trace import StatusCode
 
-from request_gateway.human_emulator.errors import SolverUnsettled
+from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
 from request_gateway.session_manager.resource_session import ResourceSession, ResourceSessionError
 
 from tests.support.telemetry import spans
@@ -238,6 +238,21 @@ class SolveTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((span.attributes['gateway.outcome'], span.attributes['error.type']),
                          ('failed', 'capzy_task_failed'))
         self.assertEqual(span.status.status_code, StatusCode.ERROR)
+
+    async def test_a_refused_solve_reports_the_services_own_code_from_a_closed_list(self):
+        for vendor, reported in (('ERROR_ZERO_BALANCE', 'ERROR_ZERO_BALANCE'), ('ERROR_NEW_ONE', 'other')):
+            with self.subTest(vendor):
+                spans().clear()
+                self.adapter.accepted = False
+
+                def submit():
+                    raise SolverError('capzy_task_rejected', provider_error=vendor)
+                session = self.session()
+                with patch('request_gateway.human_emulator.session.ManagedSession', self.solving(submit)):
+                    with self.assertRaises(Exception):
+                        await session.open_async()
+                self.assertEqual(session.solve['provider_error'], reported)
+                self.assertEqual(self.solve_span().attributes['gateway.captcha.provider_error'], reported)
 
     async def test_no_solve_no_report(self):
         with patch('request_gateway.human_emulator.session.ManagedSession', self.solving()):

@@ -56,6 +56,15 @@ class SessionTelemetryTests(unittest.TestCase):
         self.assertEqual(points(self.reader, 'gateway.captcha.cost'),
                          {key({'gateway.site': 'fiverr', 'gateway.solver': 'capzy'}): 0.004})
 
+    def test_a_refused_solve_is_counted_with_the_services_own_code(self):
+        self.telemetry.solved('upwork', {'service': 'capsolver', 'kind': 'cloudflare', 'seconds': 20.0,
+                                         'outcome': 'failed', 'error': 'capsolver_task_rejected',
+                                         'provider_error': 'ERROR_PROXY_CONNECT_REFUSED'})
+        self.assertEqual(points(self.reader, 'gateway.captcha.solves'), {key({
+            'gateway.site': 'upwork', 'gateway.solver': 'capsolver', 'gateway.captcha.kind': 'cloudflare',
+            'gateway.outcome': 'failed', 'error.type': 'capsolver_task_rejected',
+            'gateway.captcha.provider_error': 'ERROR_PROXY_CONNECT_REFUSED'}): 1})
+
     def test_a_solve_that_never_reached_a_service_is_unknown_service(self):
         self.telemetry.solved('fiverr', {'service': None, 'kind': None, 'seconds': 0.1, 'outcome': 'failed',
                                          'error': 'external_bridge_unavailable'})

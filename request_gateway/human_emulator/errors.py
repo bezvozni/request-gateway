@@ -20,6 +20,15 @@ PROVIDER_ERRORS = frozenset((
 ))
 
 
+def reported_provider_error(error):
+    """The service's own code behind ``error``, from the closed list; ``other`` for a code
+    not on it, None without one."""
+    code = getattr(error, 'provider_error', None)
+    if code is None:
+        return None
+    return code if isinstance(code, str) and code in PROVIDER_ERRORS else 'other'
+
+
 class SolverError(RuntimeError):
     """A known terminal rejection/failure, containing no server-provided text."""
 
