@@ -11,11 +11,21 @@ never sent again on the same session.
 A service that refuses our account (no balance, a bad key) is set aside at its first
 such answer. Until a later attempt gets through, every service that may still solve
 goes before it, also when all of them are set aside.
+
+A service whose solutions the site rejects takes money for nothing. After
+``rejections_to_pause`` solutions in a row that the site did not take, the service is
+paused for that site for ``cooldown_seconds``: no solve is paid for, also when the site
+has no other service. Then one more rejected solution pauses it again, and an accepted
+one ends the count.
 """
 import time
 from urllib.parse import urlsplit
 
 from request_gateway.session_manager.errors import error_code
+from request_gateway.shared import jsonlog
+
+# The session's code when the service delivered a solution and the site did not take it.
+SOLUTION_REJECTED = 'resource_solution_rejected'
 
 # Failures of the CAPTCHA service itself: it rejected or lost the task, answered
 # something unknown or had no free slot. A key missing from the environment does not
@@ -57,20 +67,32 @@ def _solver_order(site):
 class SolverRotation:
     """The current service of each site, what is set aside, and why."""
 
-    def __init__(self, order=None, *, failures_to_switch=2, cooldown_seconds=1800, wall_clock=time.time):
+    def __init__(self, order=None, *, failures_to_switch=2, cooldown_seconds=1800, rejections_to_pause=5,
+                 wall_clock=time.time):
         self.order = order or _solver_order
         self.failures_to_switch, self.cooldown_seconds = failures_to_switch, cooldown_seconds
+        self.rejections_to_pause = rejections_to_pause
         self.wall_clock = wall_clock
+        self.rejections = {}  # (site, service) -> solutions in a row the site did not take
+        self.pauses = {}      # (site, service) -> until: no solve is paid for
         self.failures = {}  # (site, service) -> service-side failures in a row
         self.aside = {}     # (site, service) -> until
         self.refused = set()  # (site, service) whose last answer refused our account
         self.switches = {}  # site -> the last service set aside, why and when
 
+    def paused(self, site, service):
+        """Whether ``site`` keeps rejecting this service's solutions: no solve is paid for now."""
+        return self.pauses.get((site.name, service), 0) > self.wall_clock()
+
     def choose(self, site):
-        """The service for a new session of ``site``: the first one not set aside."""
+        """The service for a new session of ``site``: the first one not set aside. None: every
+        service is paused, so the session opens without a solve or not at all."""
         order = self.order(site)
         if not order:
             return 'auto'
+        order = [service for service in order if not self.paused(site, service)]
+        if not order:
+            return None
         now = self.wall_clock()
         for key in [key for key, until in self.aside.items() if until <= now]:
             del self.aside[key]
@@ -86,11 +108,16 @@ class SolverRotation:
         """Count a session's opening or re-solve: a solve clears the failures in a row,
         a service-side failure adds one, and enough of them set the service aside. A
         refusal of our account sets it aside at once."""
-        if service == 'auto':
+        if service in ('auto', None):
             return
         key = (site.name, service)
+        if error is not None and error_code(error) == SOLUTION_REJECTED:
+            self._rejected(site, service)
+            return
         if error is None:
             if solved:
+                self.rejections.pop(key, None)
+                self.pauses.pop(key, None)
                 self.failures.pop(key, None)
                 self.refused.discard(key)
             return
@@ -110,6 +137,17 @@ class SolverRotation:
         self.aside[key] = now + self.cooldown_seconds
         self.switches[site.name] = {'set_aside': service, 'reason': error_code(error), 'at': now}
 
+    def _rejected(self, site, service):
+        key = (site.name, service)
+        self.rejections[key] = self.rejections.get(key, 0) + 1
+        if self.rejections[key] < self.rejections_to_pause:
+            return
+        now = self.wall_clock()
+        self.pauses[key] = now + self.cooldown_seconds
+        self.switches[site.name] = {'set_aside': service, 'reason': SOLUTION_REJECTED, 'at': now}
+        jsonlog.event('sessions', 'solves_paused', site=site.name, solver=service,
+                      rejected_in_a_row=self.rejections[key], seconds=self.cooldown_seconds)
+
     def report(self, sites):
         """Per solvable site: service order, the current one, what is set aside and why."""
         report = {}
@@ -123,6 +161,8 @@ class SolverRotation:
                 'order': list(order), 'current': current,
                 'set_aside': {service: round(until - now) for (name, service), until
                               in self.aside.items() if name == site.name},
+                'paused': {service: round(self.pauses[(site.name, service)] - now) for service in order
+                           if self.paused(site, service)},
                 'failures_in_a_row': {service: count for (name, service), count
                                       in self.failures.items() if name == site.name},
                 'last_switch': self.switches.get(site.name)}

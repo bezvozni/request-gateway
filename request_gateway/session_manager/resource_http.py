@@ -170,7 +170,8 @@ class HTTPResourceAdapter:
         if deadline <= self.clock():
             raise HTTPResourceError('resource_http_acceptance_expired')
         checked = {'accepted': result['accepted'], 'resource': resource, 'expires_at': deadline,
-                   'reason': reason if reason is not None else (None if result['accepted'] else 'not_accepted')}
+                   'reason': reason if reason is not None else (None if result['accepted'] else 'not_accepted'),
+                   'status': response.status_code}
         html = result.get('challenge_html')
         if checked['reason'] == 'challenge' and not isinstance(html, str):
             # Policies classify without the page; solvers that accept it

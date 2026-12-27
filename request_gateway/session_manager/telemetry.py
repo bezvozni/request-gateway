@@ -103,7 +103,8 @@ class SessionTelemetry:
         for site in service.sites.values():
             for solver in rotation.order(site):
                 until = rotation.aside.get((site.name, solver))
-                available.append((0 if until is not None and until > now else 1, {SITE: site.name, SOLVER: solver}))
+                closed = until is not None and until > now or rotation.paused(site, solver)
+                available.append((0 if closed else 1, {SITE: site.name, SOLVER: solver}))
         self.available = available
 
     def changed(self, site, state, reason=None):
