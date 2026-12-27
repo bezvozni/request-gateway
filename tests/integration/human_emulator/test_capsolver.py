@@ -79,6 +79,16 @@ class CapSolverTests(unittest.TestCase):
         self.assertEqual((state['outcome'], state['task_id']), ('provider_rejected', 't-3'))
         self.assertNotIn(self.key, self.path.read_text())
 
+    def test_a_failed_solve_is_a_known_result(self):
+        api = Session([Response({'errorId': 0, 'taskId': 't-6'}),
+                       Response({'errorId': 1, 'errorCode': 'ERROR_CAPTCHA_SOLVE_FAILED', 'status': 'failed'})])
+        with self.assertRaisesRegex(SolverError, '^capsolver_task_rejected$') as error:
+            self.make(api).solve('https://www.upwork.com/', self.proxy)
+        self.assertNotIsInstance(error.exception, SolverUnsettled)
+        self.assertEqual(reported_provider_error(error.exception), 'ERROR_CAPTCHA_SOLVE_FAILED')
+        self.assertEqual(len(api.calls), 2)
+        self.assertEqual(json.loads(self.path.read_text())['outcome'], 'provider_rejected')
+
     def test_rejected_creation_with_http_400_body_is_not_a_paid_unknown(self):
         api = Session([Response({'errorId': 1, 'errorCode': 'ERROR_ZERO_BALANCE'}, status=400)])
         with self.assertRaisesRegex(SolverError, 'capsolver_task_rejected') as error:

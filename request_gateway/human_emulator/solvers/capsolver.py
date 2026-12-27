@@ -33,7 +33,9 @@ class CapSolverClient(_Solver):
         'ERROR_PROXY_CONNECT_REFUSED'))
     # Documented terminal results of an accepted task ("No deduction" for unsolvable).
     task_terminal_errors = frozenset((
-        'ERROR_CAPTCHA_UNSOLVABLE', 'ERROR_TASK_TIMEOUT', 'ERROR_PROXY_BANNED'))
+        'ERROR_CAPTCHA_UNSOLVABLE', 'ERROR_TASK_TIMEOUT', 'ERROR_PROXY_BANNED',
+        # Seen live 27.12.2026 (7 of 7 checked): errorId=1, status=failed, 15-56 s into the task.
+        'ERROR_CAPTCHA_SOLVE_FAILED'))
 
     def _check_submission_window(self):
         # One full submission call plus one result call; not a supplier promise.
