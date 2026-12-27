@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import request_gateway as api_module
 from request_gateway.human_emulator import workflow
 from request_gateway.human_emulator import catalog
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
+from request_gateway.human_emulator.errors import SolverError, SolverUnsettled, reported_provider_error
 from request_gateway.session_manager.solving import bound
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
@@ -90,6 +90,21 @@ class CapSolverTests(unittest.TestCase):
         api = Session([Response({'errorId': 1, 'errorCode': 'ERROR_SOMETHING_NEW'})])
         with self.assertRaises(SolverUnsettled):
             self.make(api).solve('https://www.upwork.com/', self.proxy)
+        state = json.loads(self.path.read_text())
+        self.assertEqual((state['status'], state['provider_error']), ('submitting', 'ERROR_SOMETHING_NEW'))
+
+    def test_unknown_result_error_stays_unsettled_and_its_code_is_kept(self):
+        api = Session([Response({'errorId': 0, 'taskId': 't-5'}),
+                       Response({'errorId': 1, 'errorCode': 'ERROR_TASK_NOT_FOUND',
+                                 'errorDescription': 'leak ' + self.key}, status=400)])
+        with self.assertRaisesRegex(SolverUnsettled, '^capsolver_response_unrecognized$') as error:
+            self.make(api).solve('https://www.upwork.com/', self.proxy)
+        self.assertEqual(reported_provider_error(error.exception), 'ERROR_TASK_NOT_FOUND')
+        self.assertEqual(len(api.calls), 2)
+        state = json.loads(self.path.read_text())
+        self.assertEqual((state['status'], state['task_id'], state['provider_error']),
+                         ('pending', 't-5', 'ERROR_TASK_NOT_FOUND'))
+        self.assertNotIn(self.key, self.path.read_text())
 
     def test_submission_timeout_is_not_replayed(self):
         api = Session([TimeoutError(self.key)])
