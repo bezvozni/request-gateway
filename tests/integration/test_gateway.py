@@ -444,6 +444,30 @@ class GatewayPacingTests(unittest.IsolatedAsyncioTestCase):
         times = sorted(slots)
         self.assertTrue(all(later - earlier >= 1 for earlier, later in zip(times, times[1:])), times)
 
+    async def test_a_request_opening_its_own_session_does_not_take_a_spaced_one_from_the_next(self):
+        # Opening may take minutes with a paid solve: meanwhile the next request waits out the
+        # spacing of the session that is there and pays for no other.
+        first = await self.gateway.fetch(UPWORK_URL)
+        create, opening, solved = self.service.create, asyncio.Event(), asyncio.Event()
+        asked = []
+
+        async def slow(*args, **kwargs):
+            asked.append(args)
+            opening.set()
+            await solved.wait()
+            return await create(*args, **kwargs)
+        self.service.create = slow
+        self.gateway.pool.busy.update(self.service.sessions)     # serves another request now
+        other = asyncio.create_task(self.gateway.fetch(UPWORK_URL))
+        await asyncio.wait_for(opening.wait(), 5)
+        self.gateway.pool.busy.clear()
+        page = await asyncio.wait_for(self.gateway.fetch(UPWORK_URL), 5)
+        self.assertEqual((page['route'], len(asked)), (first['route'], 1))
+        solved.set()
+        page = await asyncio.wait_for(other, 5)
+        self.assertNotEqual(page['route'], first['route'])
+        self.assertEqual(self.gateway.pool.waiting['upwork'], 0)
+
     async def test_a_429_rests_the_ip_and_the_request_goes_on_from_another(self):
         self.pages.answers = [(429, 'Too many requests', {**HTML, 'Retry-After': '300'})]
         page = await self.gateway.fetch(UPWORK_URL)

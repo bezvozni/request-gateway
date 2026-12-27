@@ -37,7 +37,7 @@ class SessionPool:
         self.key_seen, self.key_inflight = {}, {}
         self.used = {}             # own session id -> when its last request ended
         self.changed = asyncio.Condition()
-        self.waiting = {}          # site -> requests waiting for one of its sessions
+        self.waiting = {}          # site -> requests waiting for one of its sessions, not opening one
 
     def _usable(self, session):
         """A route without an end always is; one with an end (a Tor circuit)
@@ -138,12 +138,17 @@ class SessionPool:
                     finally:
                         await self.give_back(evict)
                     continue
+                # The session it opens is its own: meanwhile it waits for none of the others,
+                # so they stay for the requests that do.
+                self.waiting[site.name] -= 1
                 try:
                     created = await self.service.create(site.name)
                 except SessionUnavailable as error:
                     # No route now; if the site's IPs rest for this host, say when one is back.
                     raise FetchFailed(error.code, status=503, retryable=error.retryable,
                                       retry_after=self.pacer.rest_left(site, host)) from None
+                finally:
+                    self.waiting[site.name] += 1
                 session_id = created['session_id']
                 if key:
                     self.sticky[key] = session_id
