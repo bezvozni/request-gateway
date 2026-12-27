@@ -130,7 +130,7 @@ Each service has one state folder; every client of a service must use the same f
 | `parallel/slot-N.json` | the receipt of the task that holds slot N |
 | `parallel/slot-N.lock`, `parallel/scheduler.lock` | OS locks of the slots |
 | `parallel/slot-N-recovery-*.tmp` | a receipt whose write failed, kept as it may be the only record of a paid task |
-| `unknown-outcomes/<slot>-<sha256>/original.json` | the exact bytes of an abandoned receipt |
+| `unknown-outcomes/<slot>-<sha256>/original.json` | the exact bytes of an abandoned receipt; `provider_error` in it is the service's code, when it gave one |
 | `unknown-outcomes/<slot>-<sha256>/record.json` | its audit: `outcome: unknown`, `automatic_original_retry: false`, `decision: D-081` |
 
 A receipt holds the service, the status (`submitting`, `pending`, `terminal`), the task id, the

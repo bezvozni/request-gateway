@@ -96,6 +96,8 @@ class CapSolverClient(_Solver):
             if code in self.submission_terminal_errors and not task_id:
                 self._write(status='terminal', outcome='provider_rejected', provider_error=code)
                 raise SolverError(self.code_prefix + '_task_rejected', provider_error=code)
+            # The outcome stays unknown; the receipt keeps the service's code.
+            self._write(status='submitting', provider_error=code)
             raise SolverUnsettled(self.code_prefix + '_response_unrecognized', provider_error=code)
         if not isinstance(task_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', task_id):
             raise SolverUnsettled(self.code_prefix + '_submission_id_invalid')
@@ -113,6 +115,7 @@ class CapSolverClient(_Solver):
                     self._write(status='terminal', outcome='provider_rejected', provider_error=code,
                                 task_id=task_id)
                     raise SolverError(self.code_prefix + '_task_rejected', provider_error=code)
+                self._write(status='pending', provider_error=code, task_id=task_id)
                 raise SolverUnsettled(self.code_prefix + '_response_unrecognized', provider_error=code)
             if status == 'ready' and isinstance(result.get('solution'), dict):
                 self._write(status='terminal', outcome='ready', task_id=task_id)
