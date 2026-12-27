@@ -139,6 +139,10 @@ Clients never pick a solver: CAPTCHA is the session manager's business.
   not a solver error, and `route_fault` counts that code against the route, so the route is
   kept out of the site instead of the service being set aside. If all are set aside, the one
   that comes back first is used.
+- A service that refuses our account (`ERROR_ZERO_BALANCE`, `ERROR_NO_BALANCE`, a denied or
+  unknown key) is set aside at its first such answer, and when all are set aside it is the
+  last choice. It is tried again once the 30 minutes are over, so a topped-up balance is
+  noticed without a restart.
 - A session keeps its service for its whole life: a re-solve uses the service the session was
   prepared for.
 - `GET /v1/solvers` shows each site's order, the current service, what is set aside and why;

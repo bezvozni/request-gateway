@@ -618,6 +618,24 @@ class SolverFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.used(), ['first', 'second', 'second', 'first'])
         self.assertEqual(session['solver'], 'first')
 
+    async def test_a_service_without_balance_is_set_aside_at_once(self):
+        self.world.outcomes = ['solver:captchaai_task_rejected:ERROR_ZERO_BALANCE', 'solved']
+        await self.service.create('freelancehunt')
+        self.assertEqual(self.used(), ['first', 'second'])
+        self.world.now += 1801
+        # The balance may have been topped up: the service is tried again.
+        self.assertEqual((await self.service.create('freelancehunt'))['solver'], 'first')
+
+    async def test_a_service_without_balance_never_replaces_one_that_may_solve(self):
+        self.world.outcomes = ['solver:captchaai_task_rejected:ERROR_ZERO_BALANCE', 'solved']
+        await self.service.create('freelancehunt')
+        # The other service fails again and again: its set-aside ends after the first one's.
+        for _ in range(3):
+            self.world.now += 10
+            self.world.outcomes = ['solver:capsolver_task_rejected'] * 2 + ['ok']
+            self.assertEqual((await self.service.create('freelancehunt'))['solver'], 'second')
+        self.assertEqual(self.used().count('first'), 1)
+
     async def test_a_resolve_keeps_the_session_service_and_counts_its_failure(self):
         self.service.rotation.failures_to_switch = 1
         session = await self.service.create('freelancehunt')
