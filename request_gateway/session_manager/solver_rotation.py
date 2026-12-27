@@ -7,6 +7,10 @@ row on a site, the service is set aside for that site for ``cooldown_seconds`` a
 sessions take the next one. A session keeps its service for its whole life: a re-solve
 uses the service its session was prepared for, and a failed or unknown paid task is
 never sent again on the same session.
+
+A service that refuses our account (no balance, a bad key) is set aside at its first
+such answer. Until a later attempt gets through, every service that may still solve
+goes before it, also when all of them are set aside.
 """
 import time
 from urllib.parse import urlsplit
@@ -19,6 +23,11 @@ from request_gateway.session_manager.errors import error_code
 # (banned or unreachable, a blacklisted IP) speak about the route, and the time
 # budget is the session's own limit: neither counts against the service.
 _SERVICE_FAULT = ('captchaai_', 'capsolver_', 'capzy_', 'impulse_', 'solver_')
+# Vendor answers about our account: every task gets the same one until the owner tops
+# up the balance or changes the key.
+_ACCOUNT_ERRORS = frozenset((
+    'ERROR_ZERO_BALANCE', 'ERROR_NO_BALANCE', 'ERROR_KEY_DENIED_ACCESS',
+    'ERROR_KEY_DOES_NOT_EXIST', 'ERROR_WRONG_USER_KEY'))
 _NOT_SERVICE_FAULT = ('solver_submission_window_too_short',)
 
 
@@ -54,6 +63,7 @@ class SolverRotation:
         self.wall_clock = wall_clock
         self.failures = {}  # (site, service) -> service-side failures in a row
         self.aside = {}     # (site, service) -> until
+        self.refused = set()  # (site, service) whose last answer refused our account
         self.switches = {}  # site -> the last service set aside, why and when
 
     def choose(self, site):
@@ -67,23 +77,32 @@ class SolverRotation:
         for service in order:
             if (site.name, service) not in self.aside:
                 return service
-        # All set aside: the one that comes back first beats no session at all.
-        return min(order, key=lambda service: self.aside[(site.name, service)])
+        # All set aside: the one that comes back first beats no session at all. One that
+        # refuses our account cannot solve, so it is the last choice.
+        return min(order, key=lambda service: ((site.name, service) in self.refused,
+                                               self.aside[(site.name, service)]))
 
     def outcome(self, site, service, error=None, solved=False):
         """Count a session's opening or re-solve: a solve clears the failures in a row,
-        a service-side failure adds one, and enough of them set the service aside."""
+        a service-side failure adds one, and enough of them set the service aside. A
+        refusal of our account sets it aside at once."""
         if service == 'auto':
             return
         key = (site.name, service)
         if error is None:
             if solved:
                 self.failures.pop(key, None)
+                self.refused.discard(key)
             return
         if not _service_fault(error):
             return
+        refused = getattr(error, 'provider_error', None) in _ACCOUNT_ERRORS
+        if refused:
+            self.refused.add(key)
+        else:
+            self.refused.discard(key)
         failures = self.failures.get(key, 0) + 1
-        if failures < self.failures_to_switch:
+        if failures < self.failures_to_switch and not refused:
             self.failures[key] = failures
             return
         self.failures.pop(key, None)
