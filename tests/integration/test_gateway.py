@@ -3,6 +3,7 @@ import asyncio
 import base64
 from types import SimpleNamespace
 import unittest
+from urllib.parse import urlsplit
 
 from dataclasses import replace
 
@@ -65,6 +66,28 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         await self.gateway.fetch(FH_URL)
         self.assertEqual(len(self.issued()), 1)
         self.assertFalse(self.gateway.pool.busy)
+
+    async def test_freelancehunt_api_never_waits_for_a_solve_of_the_home_page(self):
+        api = 'https://api.freelancehunt.com/v2/projects?page%5Bsize%5D=50'
+        self.pages.answers = [(200, '{"data": []}', {'content-type': 'application/json'})]
+        page = await self.gateway.fetch(api)
+        self.assertEqual((page['status'], page['text'], page['solved']), (200, '{"data": []}', False))
+        site = next(iter(self.service.sessions.values())).site
+        self.assertEqual((site.name, site.solvable), ('freelancehunt-api', False))
+        self.assertEqual(urlsplit(site.check_url).hostname, 'api.freelancehunt.com')
+        # The pages keep the site that solves their challenge.
+        for url in (FH_URL, 'https://freelancehunt.com/', 'https://content.freelancehunt.com/file.pdf'):
+            with self.subTest(url=url):
+                self.assertEqual(self.gateway.site_for(url).name, 'freelancehunt')
+        self.assertTrue(self.service.sites['freelancehunt'].solvable)
+
+    async def test_a_challenge_on_the_api_replaces_the_session_and_is_never_solved(self):
+        api = 'https://api.freelancehunt.com/v2/projects'
+        await self.gateway.fetch(api)
+        challenge = {**HTML, 'cf-mitigated': 'challenge'}
+        self.pages.answers = [(403, FH_CHALLENGE, challenge), (200, '{"data": []}', HTML)]
+        page = await self.gateway.fetch(api)
+        self.assertEqual((page['status'], page['solved'], page['replaced']), (200, False, True))
 
     async def test_captcha_after_clean_work_is_solved_and_the_page_fetched_again(self):
         await self.gateway.fetch(FH_URL)
