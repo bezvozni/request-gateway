@@ -12,6 +12,8 @@ PROVIDER_ERRORS = frozenset((
     'ERROR_PROXY_BANNED', 'ERROR_TASK_TIMEOUT', 'ERROR_TASKID_INVALID',
     # Seen live 27.12.2026: getTaskResult, HTTP 400 and errorId=1, for a task it no longer knows.
     'ERROR_TASK_NOT_FOUND',
+    # Seen live 27.12.2026: CapSolver took the task and could not solve it.
+    'ERROR_CAPTCHA_SOLVE_FAILED',
     # Capzy errorCode values (capzy.ai/docs, 2026-12-01).
     'ERROR_IP_NOT_ALLOWED', 'ERROR_IP_BLOCKED', 'ERROR_INVALID_PARAMS', 'ERROR_BAD_SITEKEY',
     'ERROR_WRONG_TASK_TYPE', 'ERROR_PROXY_REQUIRED', 'ERROR_NO_PROXY', 'ERROR_MAX_TASKS_REACHED',
