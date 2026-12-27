@@ -42,6 +42,7 @@ span ``session open``, and sessions created, replaced, ended (with why) or faile
 open, the challenges it saw and the solves are counted.
 """
 import asyncio
+from dataclasses import replace
 import secrets
 import time
 
@@ -53,8 +54,9 @@ from request_gateway.session_manager.errors import SessionUnavailable, error_cod
 from request_gateway.session_manager.route_choice import RouteChoice, route_fault, where
 from request_gateway.session_manager.route_watch import ROUTES_SECONDS, SEEN_SECONDS, RouteWatch
 from request_gateway.session_manager.sites import SITES, classify, within
-from request_gateway.session_manager.solver_rotation import SolverRotation, _solver_order
+from request_gateway.session_manager.solver_rotation import SOLUTION_REJECTED, SolverRotation, _solver_order
 from request_gateway.session_manager.telemetry import SessionTelemetry
+from request_gateway.shared import jsonlog
 
 # Callers and tests import these from here; they live in the parts above.
 __all__ = ('SessionService', 'SessionUnavailable', 'SESSION_HEARTBEAT_SECONDS', 'ROUTES_SECONDS',
@@ -189,20 +191,24 @@ class SessionService:
         sessions for ``burn_seconds``; the failure is raised."""
         service = self.rotation.choose(site)
         attributes = {'gateway.site': site.name, 'gateway.route.provider': route.get('service') or 'unknown',
-                      'gateway.solver': service}
+                      'gateway.solver': service or 'paused'}
+        # No service may be paid now: the page opens only if no challenge comes.
+        opened = site if service else replace(site, solvable=False)
         with _TRACER.start_as_current_span('session open', attributes=attributes) as span:
-            handle = self.make_handle(site, site.check_url, hub=self.hub, grants=self.grants, domains=domains,
-                                      ttl_seconds=self.ttl_seconds, route=route, service=service)
+            handle = self.make_handle(opened, site.check_url, hub=self.hub, grants=self.grants, domains=domains,
+                                      ttl_seconds=self.ttl_seconds, route=route, service=service or 'auto')
             try:
                 await handle.open()
             except Exception as error:
                 code = error_code(error)
                 span.set_attributes({'gateway.outcome': 'failed', 'error.type': code})
+                self._note_rejection(site, service, route, code, error, span)
                 self._count_solve(site, handle)
                 self.telemetry.changed(site.name, 'failed', code)
                 self.rotation.outcome(site, service, error)
                 self.throughput.open_failed(site.name, route['id'], route.get('exit_ip'))
-                if route_fault(error):
+                # Without a solve every challenged route fails: that is not the route's fault.
+                if service and route_fault(error):
                     self.routes.burn(site, route['id'])
                 raise
             span.set_attribute('gateway.outcome', 'done')
@@ -215,6 +221,19 @@ class SessionService:
         self.sessions[session.id] = session
         self.telemetry.changed(site.name, 'created', 'client' if renewed else 'pool')
         return session
+
+    def _note_rejection(self, site, service, route, code, error, span):
+        """Say why a page was not accepted: the check's reason and the HTTP status, never the page."""
+        rejection = getattr(error, 'rejection', None)
+        if not rejection:
+            return
+        reason, status = rejection.get('reason') or 'unknown', rejection.get('status')
+        span.set_attribute('gateway.rejection.reason', reason)
+        if type(status) is int:
+            span.set_attribute('gateway.rejection.status', status)
+        if code == SOLUTION_REJECTED:
+            jsonlog.event('sessions', 'solution_rejected', site=site.name, solver=service, reason=reason,
+                          status=status, provider=route.get('service') or 'unknown')
 
     def _count_solve(self, site, handle):
         """Count the solve ``handle`` made, if it made one."""
@@ -247,7 +266,9 @@ class SessionService:
 
     async def _check(self, session, url, status, headers, body):
         state = classify(url, status, headers, body)
-        action, reason = policy.decide(state, solvable=session.site.solvable,
+        solvable = (session.site.solvable and session.service is not None
+                    and not self.rotation.paused(session.site, session.service))
+        action, reason = policy.decide(state, solvable=solvable,
                                        clean_since_vouch=session.clean_since_vouch,
                                        resolves=session.resolves, max_resolves=self.max_resolves)
         if state is not None:

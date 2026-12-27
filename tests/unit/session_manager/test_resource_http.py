@@ -104,7 +104,7 @@ class HTTPResourceTests(unittest.TestCase):
             result = self.adapter.validate(self.context, 'test-account')
         # The challenge page travels with the result for solvers that use it (CapSolver html).
         self.assertEqual(result, {'accepted': False, 'resource': 'test-account',
-                                 'expires_at': self.now+60, 'reason': 'challenge',
+                                 'expires_at': self.now+60, 'reason': 'challenge', 'status': 200,
                                  'challenge_html': 'captcha form'})
         self.accept.assert_called_once_with(response)
         get.assert_called_once_with(self.adapter.target_url, timeout=30, allow_redirects=False)

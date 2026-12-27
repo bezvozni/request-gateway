@@ -143,6 +143,12 @@ Clients never pick a solver: CAPTCHA is the session manager's business.
   unknown key) is set aside at its first such answer, and when all are set aside it is the
   last choice. It is tried again once the 30 minutes are over, so a topped-up balance is
   noticed without a restart.
+- After 5 solutions in a row that the site did not take (`resource_solution_rejected`: the
+  service delivered, and the page still was not accepted), the service is paused for that site
+  for 30 min: no solve is paid for. New sessions take another service; with none left, a page
+  opens only if no challenge comes. After the pause one more rejected solution pauses it again,
+  and an accepted one ends the count. The log events `solution_rejected` (the check's reason and
+  the HTTP status) and `solves_paused` say what happened.
 - A session keeps its service for its whole life: a re-solve uses the service the session was
   prepared for.
 - `GET /v1/solvers` shows each site's order, the current service, what is set aside and why;

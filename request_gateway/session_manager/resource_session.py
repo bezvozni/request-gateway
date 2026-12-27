@@ -30,8 +30,10 @@ _TRACER = trace.get_tracer(__name__)
 
 
 class ResourceSessionError(RuntimeError):
-    def __init__(self, code):
+    def __init__(self, code, *, rejection=None):
         self.code = code
+        # Why the page was not accepted: ``{'reason': ..., 'status': ...}``, never its text.
+        self.rejection = rejection
         super().__init__(code)
 
 
@@ -244,8 +246,12 @@ class ResourceSession:
             accepted = await self._adapter_call('validate', self._context, self.resource)
         if (not isinstance(accepted, dict) or accepted.get('accepted') is not True
                 or accepted.get('resource') != self.resource):
-            self.reason = 'resource_target_rejected'
-            raise ResourceSessionError(self.reason)
+            # After a solve the service delivered, it is the solution the site did not take.
+            self.reason = ('resource_solution_rejected' if (self.solve or {}).get('outcome') == 'done'
+                           else 'resource_target_rejected')
+            page = accepted if isinstance(accepted, dict) else {}
+            raise ResourceSessionError(self.reason, rejection={'reason': page.get('reason'),
+                                                               'status': page.get('status')})
         self._limit(accepted.get('expires_at'))
         await self._context_binding()
         await self._ip()

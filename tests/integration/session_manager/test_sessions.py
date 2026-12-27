@@ -98,6 +98,15 @@ class FakeHandle:
                                  'outcome': 'done', 'error': None}
             self.context['cookies'] = [{'name': 'cf_clearance', 'value': 'fresh', 'domain': '.example', 'path': '/'}]
             self.context['user_agent'] = 'Solver UA'
+        elif outcome == 'rejected' and self.site.solvable:
+            self.solved = True
+            self.solve_report = {'service': 'fixture_solver', 'kind': 'cloudflare', 'seconds': 2.0,
+                                 'outcome': 'done', 'error': None}
+            raise ResourceSessionError('resource_solution_rejected',
+                                       rejection={'reason': 'challenge', 'status': 403})
+        elif outcome == 'rejected':
+            raise ResourceSessionError('resource_target_rejected',
+                                       rejection={'reason': 'challenge', 'status': 403})
         elif outcome != 'ok':
             kind, _, rest = outcome.partition(':')
             if kind in ('solver', 'unsettled'):
@@ -635,6 +644,70 @@ class SolverFallbackTests(unittest.IsolatedAsyncioTestCase):
             self.world.outcomes = ['solver:capsolver_task_rejected'] * 2 + ['ok']
             self.assertEqual((await self.service.create('freelancehunt'))['solver'], 'second')
         self.assertEqual(self.used().count('first'), 1)
+
+    async def reject(self, count, site='freelancehunt'):
+        """Open ``site`` until ``count`` openings met a challenge the site did not let through."""
+        self.world.outcomes = ['rejected'] * count
+        while self.world.outcomes:
+            try:
+                await self.service.create(site)
+            except SessionUnavailable:
+                pass
+            self.service.routes.burned.clear()
+
+    def paid(self):
+        return sum(1 for handle in self.world.made if handle.solve_report)
+
+    async def test_solutions_the_site_rejects_stop_the_payments_for_that_site_only(self):
+        self.service = service_for(self.world, solver_order=lambda site: ('only',) if site.solvable else ())
+        await self.reject(12)
+        self.assertEqual(self.paid(), 5)
+        report = self.service.solvers()
+        self.assertEqual((report['freelancehunt']['current'], report['freelancehunt']['paused']),
+                         (None, {'only': 1800}))
+        self.assertEqual((report['upwork']['current'], report['upwork']['paused']), ('only', {}))
+        # A page without a challenge still opens, and a challenge on it later is not paid for.
+        session = await self.service.create('freelancehunt')
+        self.assertIsNone(session['solver'])
+        check = lambda status, body: self.service.check(session['session_id'], url=FH_URL, status=status,
+                                                        headers={}, body=body)
+        self.assertEqual((await check(200, FH_PAGE))['action'], 'continue')
+        self.assertEqual((await check(403, FH_CHALLENGE))['reason'], 'challenge_unsolvable_site')
+        self.assertEqual(self.paid(), 5)
+
+    async def test_a_rejected_solution_says_why_in_its_span(self):
+        spans().clear()
+        await self.reject(1)
+        opened = next(span for span in spans().get_finished_spans() if span.name == 'session open')
+        self.assertEqual((opened.attributes['error.type'], opened.attributes['gateway.rejection.reason'],
+                          opened.attributes['gateway.rejection.status']),
+                         ('resource_solution_rejected', 'challenge', 403))
+
+    async def test_after_the_pause_one_rejection_pauses_again_and_an_accepted_solution_ends_it(self):
+        self.service = service_for(self.world, solver_order=lambda site: ('only',) if site.solvable else ())
+        await self.reject(5)
+        self.world.now += 1801
+        await self.reject(4)
+        self.assertEqual(self.paid(), 6)
+        self.world.now += 1801
+        self.world.outcomes = ['solved']
+        await self.service.create('freelancehunt')
+        await self.reject(4)
+        self.assertEqual(self.service.solvers()['freelancehunt']['paused'], {})
+        self.assertEqual(self.paid(), 11)
+
+    async def test_a_paused_service_gives_way_to_the_sites_other_one(self):
+        await self.reject(5)
+        self.world.outcomes = ['solved']
+        self.assertEqual((await self.service.create('freelancehunt'))['solver'], 'second')
+
+    async def test_a_challenge_met_while_paused_does_not_keep_the_route_out(self):
+        self.service = service_for(self.world, solver_order=lambda site: ('only',) if site.solvable else ())
+        await self.reject(5)
+        self.world.outcomes = ['rejected'] * 3
+        with self.assertRaises(SessionUnavailable):
+            await self.service.create('freelancehunt')
+        self.assertEqual(self.service.burned, {})
 
     async def test_a_resolve_keeps_the_session_service_and_counts_its_failure(self):
         self.service.rotation.failures_to_switch = 1

@@ -155,8 +155,9 @@ class ResourceBudgetTests(unittest.IsolatedAsyncioTestCase):
         original = deepcopy(self.route)
         self.adapter.reject_after_apply = True
         session = self.session(220)
-        with self.assertRaisesRegex(ResourceSessionError, '^resource_target_rejected$'):
+        with self.assertRaisesRegex(ResourceSessionError, '^resource_solution_rejected$') as raised:
             await session.open_async()
+        self.assertEqual(set(raised.exception.rejection), {'reason', 'status'})
         self.assertTrue(session._managed.closed)
         self.assertFalse(session.status['ready'])
         self.assertEqual(session.challenge_status,
