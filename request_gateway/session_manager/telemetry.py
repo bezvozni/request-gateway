@@ -11,7 +11,8 @@ The service counts on these meters as things happen:
   ``gateway.challenge.action``, what the policy did (``solve``, ``replace``, ...);
 - ``gateway.captcha.solves`` and ``gateway.captcha.solve.duration``: CAPTCHA solves by
   site, service (``gateway.solver``), protection (``gateway.captcha.kind``) and outcome,
-  a failure with its code in ``error.type``;
+  a failure with its code in ``error.type`` and, when the service named a reason, the
+  service's own code in ``gateway.captcha.provider_error`` (a closed list, else ``other``);
 - ``gateway.captcha.cost``: USD of the solves that ended ``done``, by site and service, at
   the prices in ``REQUEST_GATEWAY_SOLVE_PRICES`` (``capzy=0.0012,captcha_ai=0``). A
   service without a price has no cost series: unknown, not zero.
@@ -34,6 +35,7 @@ SOLVER = 'gateway.solver'
 KIND = 'gateway.captcha.kind'
 OUTCOME = 'gateway.outcome'
 ERROR = 'error.type'
+PROVIDER_ERROR = 'gateway.captcha.provider_error'
 STATE = 'gateway.session.state'
 REASON = 'gateway.session.reason'
 VERDICT = 'gateway.challenge.verdict'
@@ -117,7 +119,7 @@ class SessionTelemetry:
 
     def solved(self, site, report):
         """A solve ended: ``report`` is a resource session's ``solve`` (service, kind, seconds,
-        outcome, error)."""
+        outcome, error and, if the service named one, its ``provider_error``)."""
         solver = report.get('service') or 'unknown'
         attributes = {SITE: site, SOLVER: solver, KIND: report.get('kind') or 'unknown',
                       OUTCOME: report['outcome']}
@@ -125,6 +127,8 @@ class SessionTelemetry:
             self.solve_duration.record(report['seconds'], attributes)
         if report.get('error'):
             attributes = {**attributes, ERROR: report['error']}
+        if report.get('provider_error'):
+            attributes = {**attributes, PROVIDER_ERROR: report['provider_error']}
         self.solves.add(1, attributes)
         if report['outcome'] == 'done' and solver in self.prices:
             self.cost.add(self.prices[solver], {SITE: site, SOLVER: solver})

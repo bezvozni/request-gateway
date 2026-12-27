@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from opentelemetry import trace
 
 from request_gateway.route_provider.vpn_hub.client import VPNHubClient
+from request_gateway.human_emulator.errors import reported_provider_error
 from request_gateway.session_manager.errors import error_code
 from request_gateway.shared.aio import complete
 from request_gateway.shared.domains import under_any
@@ -289,6 +290,10 @@ class ResourceSession:
             except BaseException as error:
                 report['error'] = error_code(error)
                 span.set_attribute('error.type', report['error'])
+                refusal = reported_provider_error(error)
+                if refusal:
+                    report['provider_error'] = refusal
+                    span.set_attribute('gateway.captcha.provider_error', refusal)
                 raise
             finally:
                 report['seconds'] = max(0.0, self.clock() - started)
