@@ -213,6 +213,52 @@ class SiteTests(unittest.TestCase):
         adapter = SiteAdapter(FH, FH.check_url, domains=FH.domains, acceptance_seconds=900)
         self.assertEqual(adapter._accept(self.response(403, FH_CHALLENGE)), {'accepted': False, 'reason': 'challenge'})
 
+    def validated(self, site, url, answers):
+        """(the adapter's verdict, the URLs asked) when the site answers ``answers`` in turn."""
+        adapter = SiteAdapter(site, url, domains=site.domains, acceptance_seconds=900)
+        context = SimpleNamespace(asked=[], _resource_http_expires_at=float('inf'))
+
+        def get(asked, **options):
+            self.assertIs(options['allow_redirects'], False)
+            context.asked.append(asked)
+            response = self.response(*answers[len(context.asked) - 1])
+            response.close = lambda: None
+            return response
+        context.get = get
+        return adapter.validate(context, site.name), context.asked
+
+    def test_a_check_page_redirected_within_its_site_is_read_where_it_leads(self):
+        home, english = FH.check_url, 'https://freelancehunt.com/en'
+        moved = (307, '', {'Location': '/en'})
+        verdict, asked = self.validated(FH, home, [moved, (200, FH_PAGE)])
+        self.assertEqual((verdict['accepted'], verdict['status'], asked), (True, 200, [home, english]))
+        # The page it leads to is read like any check page: its challenge, block and status count.
+        for answer, reason in (((403, FH_CHALLENGE), 'challenge'), ((403, CF_BLOCK), 'blocked'),
+                               ((404, '<html>gone</html>'), 'check_page_status')):
+            with self.subTest(reason=reason):
+                verdict, _ = self.validated(FH, home, [moved, answer])
+                self.assertEqual((verdict['accepted'], verdict['reason']), (False, reason))
+        # Google's gate is known by the address it redirects to.
+        trends = SITES['trends']
+        verdict, _ = self.validated(trends, trends.check_url, [
+            (302, '', {'Location': 'https://www.google.com/sorry/index?continue=x'}), (429, '')])
+        self.assertEqual(verdict['reason'], 'challenge')
+
+    def test_a_check_page_redirected_off_its_site_or_in_circles_is_not_accepted(self):
+        home = FH.check_url
+        for location in ('https://example.org/', 'http://freelancehunt.com/en', None):
+            with self.subTest(location=location):
+                headers = {'Location': location} if location else {}
+                verdict, asked = self.validated(FH, home, [(307, '', headers)])
+                self.assertEqual((verdict['reason'], verdict['status'], asked),
+                                 ('check_page_status', 307, [home]))
+        verdict, asked = self.validated(FH, home, [(307, '', {'Location': '/'})] * 6)
+        self.assertEqual((verdict['reason'], len(asked)), ('check_page_status', 6))
+
+    def test_a_clients_url_is_read_at_its_own_address(self):
+        verdict, asked = self.validated(FH, FH_URL, [(307, '', {'Location': '/en'})])
+        self.assertEqual((verdict['accepted'], asked), (True, [FH_URL]))
+
     def test_freelancehunt_solver_is_named_explicitly(self):
         from unittest.mock import patch
         adapter = SiteAdapter(FH, FH_URL, domains=FH.domains, acceptance_seconds=900)

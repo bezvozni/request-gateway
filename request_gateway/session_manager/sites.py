@@ -3,10 +3,11 @@
 Each site has its own domains, the page the provider opens before issuing a
 session and, where the site has no resource policy, the CAPTCHA type its solver
 needs. What a site's pages say is never read: a page is accepted when no
-protection answers, and the provider's own check page must also load (2xx).
+protection answers, and the provider's own check page must also load (2xx), at its
+own address or where the site redirects it within its domains.
 """
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from request_gateway.checkers.challenges import google_gate, page_challenge
 from request_gateway.session_manager.resource_http import HTTPResourceAdapter
@@ -72,6 +73,9 @@ SITES = {site.name: site for site in (
          solvable=False),
 )}
 
+# Redirects followed from a check page, as many as the gateway follows for a client's page.
+CHECK_PAGE_REDIRECTS = 5
+
 # Google's gates (/sorry/, consent, "Sorry...") are read on these hosts.
 _GOOGLE = SITES['trends'].domains
 
@@ -110,7 +114,9 @@ class SiteAdapter(HTTPResourceAdapter):
     throughput and its protection. A URL where a client met a CAPTCHA is accepted
     once the provider's classifier sees no challenge or block, whatever status the
     site answers with. The site's check page, which the provider opens itself to
-    issue a session, must also answer 2xx.
+    issue a session, must also answer 2xx. A site may send its check page on, for example
+    to the language version for the exit IP's country: redirects within the site's
+    domains are followed, and the page they lead to is the one read.
     """
 
     def __init__(self, site, url, *, domains, acceptance_seconds, service='auto'):
@@ -118,11 +124,25 @@ class SiteAdapter(HTTPResourceAdapter):
         # The CAPTCHA service the session manager chose for this session ('auto': catalog default).
         self.solver_service = service
         self.check_page = url == site.check_url
+        self.answered_url = url   # where the answer being read came from
         super().__init__(url, accept=self._accept, acceptance_seconds=acceptance_seconds,
                          domains=domains, timeout=30)
 
+    def _answer(self, context):
+        self.answered_url = self.target_url
+        response = super()._answer(context)
+        for _ in range(CHECK_PAGE_REDIRECTS if self.check_page else 0):
+            location = response.headers.get('Location') if 300 <= response.status_code < 400 else None
+            url = urljoin(self.answered_url, location) if location else None
+            if not within(url, self.site.domains):
+                break
+            response.close()
+            self.answered_url = url
+            response = self._get(context, url)
+        return response
+
     def _accept(self, response):
-        state = classify(self.target_url, response.status_code, response.headers, response.text)
+        state = classify(self.answered_url, response.status_code, response.headers, response.text)
         if state is not None:
             return {'accepted': False, 'reason': state}
         if self.check_page and not 200 <= response.status_code < 300:
