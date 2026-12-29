@@ -146,8 +146,12 @@ class HTTPResourceAdapter:
                 raise HTTPResourceError('resource_http_ip_check_failed') from None
             return str(address)
 
+    def _answer(self, context):
+        """The response the acceptance is asked about: the target's own, redirects not followed."""
+        return self._get(context, self.target_url)
+
     def validate(self, context, resource):
-        with closing(self._get(context, self.target_url)) as response:
+        with closing(self._answer(context)) as response:
             try:
                 result = (self.policy.check_response(response, self.accept)
                           if self.policy is not None else self.accept(response))

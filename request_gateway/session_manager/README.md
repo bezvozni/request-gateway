@@ -263,6 +263,10 @@ resource's policy (`check_response`) before it.
 | `freelancehunt` | `freelancehunt.com` | the home page | Cloudflare, named in `sites.py` | 5 s per IP, 1 s per site |
 | `trends` | `trends.google.com`, `google.com` | Trends for `geo=US` | none: a challenged route is replaced | no spacing |
 
+A check page may redirect within its site's domains, for example to a language version: the
+adapter follows up to 5 such redirects and reads the page they lead to, which must answer 2xx.
+Freelancehunt's home page answers 307 behind its challenge (#38).
+
 A URL belongs to the first site in this order whose domains cover its host, so
 `api.freelancehunt.com` is `freelancehunt-api`, not `freelancehunt`.
 
