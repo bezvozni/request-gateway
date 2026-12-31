@@ -202,7 +202,7 @@ as another source. The session manager keeps the sessions of one site on differe
 IPs (D-154) and matches them against the route list: it follows the list's stream
 and, while the stream is down, reads the list every 5 s. Before handing out a new
 route, the gateway checks it on every site the route serves by opening a pool session on
-it (D-142). The route provider does not check sites' pages.
+it, if clients ask for that site now (D-142). The route provider does not check sites' pages.
 
 ## Map
 

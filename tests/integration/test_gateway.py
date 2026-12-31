@@ -840,6 +840,8 @@ class FirstCheckTests(unittest.IsolatedAsyncioTestCase):
         self.service.open_on = recorded
         self.world.routes['route-9'] = '10.0.0.9'
         self.new = self.world.route_view('route-9')
+        # Clients are asking every site for pages, unless a test says otherwise.
+        self.gateway.asking = dict.fromkeys(SITES, 1)
 
     def get(self, context, url, timeout, headers):
         self.sent.append((self.world.now, url))
@@ -887,6 +889,32 @@ class FirstCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('route-9', self.world.asked[-1])
         self.assertEqual(await self.gateway.first_check(upwork, self.new), 'route_taken')
         self.assertEqual(self.gateway.first_check_report()['sites']['upwork']['skipped'], 1)
+
+    async def test_a_site_nobody_asks_for_pages_is_not_opened(self):
+        # A stopped collector's site paid for solves whose sessions the pool closed unused.
+        self.gateway.asking = {}
+        everywhere = [(site, self.new) for site in self.service.sites.values()]
+        self.due(*everywhere)
+        self.gateway.check_new_routes()
+        self.assertEqual(set(await self.checked()), {'site_not_in_use'})
+        self.assertEqual((self.opened, self.world.made), ([], []))
+        self.assertEqual(self.gateway.first_check_report()['sites']['freelancehunt'],
+                         {'opened': 0, 'failed': 0, 'skipped': 1})
+        # A site is in use while a page is asked for and IDLE_SECONDS after, whatever came of it.
+        upwork = self.service.sites['upwork']
+        seen, get = [], self.gateway.get
+
+        def asked(*args):
+            seen.append((self.gateway.in_use(upwork), dict(self.gateway.asking)))
+            return get(*args)
+        self.gateway.get = asked
+        await self.gateway.fetch(UPWORK_URL)
+        self.assertEqual((seen, self.gateway.asking), ([(True, {'upwork': 1})], {}))
+        self.gateway.check_new_routes()
+        await self.checked()
+        self.assertEqual([(site, route) for _, site, route in self.opened], [('upwork', 'route-9')])
+        self.world.now += IDLE_SECONDS
+        self.assertFalse(self.gateway.in_use(upwork))
 
     async def test_a_draining_gateway_starts_none_and_drops_those_waiting(self):
         self.due(*((site, self.new) for site in self.service.sites.values()))
