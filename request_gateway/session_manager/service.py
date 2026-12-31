@@ -76,6 +76,8 @@ class _Session:
         self.heartbeat_seconds, self.beat = heartbeat_seconds, issued_at
         self.service = service
         self.clean_since_vouch, self.resolves, self.solved_at_issue = 0, 0, handle.solved
+        # When its last CAPTCHA was solved; None: none was.
+        self.solved_at = issued_at if handle.solved else None
         self.lock = asyncio.Lock()
 
     @property
@@ -282,7 +284,7 @@ class SessionService:
             solved, failure = await self._resolve(session, url)
             self.throughput.solve(session.site.name, *where(session.handle), solved is not None)
             if solved is not None:
-                session.clean_since_vouch = 0
+                session.clean_since_vouch, session.solved_at = 0, self.wall_clock()
                 return {'action': 'continue', 'reason': 'solved', **solved}
             # A session that ran out of time or a solver that failed says nothing about the route,
             # unless the service says the exit IP is banned.

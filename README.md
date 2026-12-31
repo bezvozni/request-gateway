@@ -146,7 +146,8 @@ itself.
 IP. A request goes out in a session's own HTTP context, and only GET is sent to sites. A
 `key` keeps consecutive requests on one session (one IP, one cookie jar) for multi-step
 scenarios. A pool session or a key with no request for 15 s is closed, and its IP is free
-for the site's other sessions.
+for the site's other sessions. A session whose CAPTCHA was solved stays for up to 15 minutes
+without a request while the solve is under 30 minutes old, so the next page needs no new solve.
 
 ### Pacing
 
@@ -179,8 +180,8 @@ A route the gateway has not seen before (a new id, or a known id with a new exit
 checked on every site it serves before a collector gets it: the gateway opens a pool
 session on it, which visits the site's check page. A site no client has asked for pages in
 the last 15 seconds is not checked: a check may pay for a CAPTCHA, and its session would go
-unused. A route that fails is kept from that
-site's new sessions for 30 minutes. Two checks run at a time, each within the site's
+unused. The same holds for a site whose pool is full of sessions with a good solve. A
+route that fails is kept from that site's new sessions for 30 minutes. Two checks run at a time, each within the site's
 pacing. A route that was missing for more than a day is new again when it returns.
 
 ### Sessions API
