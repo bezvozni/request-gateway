@@ -1,4 +1,4 @@
-"""A managed solve against the route provider and pinggy APIs on loopback.
+"""A managed solve against the pinggy API and a stub of the route provider on loopback.
 
 Split from ``tests/unit/human_emulator/test_session.py``: this class opens real
 loopback servers, the rest of that file runs on fakes.
@@ -11,13 +11,13 @@ from unittest.mock import Mock
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from route_provider_client import VPNHubClient
 
 from request_gateway.human_emulator.errors import SolverError
 from request_gateway.pinggy.client import PinggyClient
 from request_gateway.pinggy.entry import PinggyEntry
-from request_gateway.route_provider.vpn_hub import VPNHubClient
-from request_gateway.route_provider.vpn_hub.server import VPNHub
 
+from tests.support.routes import stub_routes
 from tests.unit.human_emulator.test_session import http_for, managed, solver
 
 
@@ -25,13 +25,8 @@ class HubHTTPIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_apis_managed_lifecycle_and_a_refused_grant(self):
         # Routes from the route provider, the grant from the pinggy service.
         with tempfile.TemporaryDirectory() as directory:
-            hub = VPNHub({'providers': [{'id': 'fixture', 'upstream': 'http://127.0.0.1:25000'}]}, directory)
-            hub.providers['fixture'].healthy = True
-            hub.providers['fixture'].exit_ip = '8.8.8.8'
-            app = web.Application()
-            app.router.add_route('*', '/{path:.*}', hub.api)
-            async with TestServer(app) as server:
-                client = VPNHubClient(str(server.make_url('')).rstrip('/'))
+            async with stub_routes({'fixture': '8.8.8.8'}) as stub:
+                client = VPNHubClient(stub.url)
                 entry = PinggyEntry({}, Path(directory) / 'pinggy', routes=client)
                 entry.tunnel = Mock(host='bridge.example', port=1234)
                 entry.tunnel.ready.return_value = True
@@ -52,7 +47,7 @@ class HubHTTPIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 # The grant ended with the solve.
                 self.assertFalse(entry.grants)
                 await asyncio.to_thread(session.close)
-                self.assertIsNotNone(hub.route('fixture'))
+                self.assertIsNotNone(await asyncio.to_thread(client.route, 'fixture'))
                 entry.tunnel.ready.return_value = False
                 refused_solver = solver()
                 refused = managed(refused_solver, grants=grants, route=taken, http=http_for(taken))

@@ -2,13 +2,11 @@
 
 ``write_atomic`` publishes a whole file at once: a reader sees the old file or the new
 one, and the new bytes are on disk (fsync) before the file takes its name. The paid-task
-runtime keeps its outcomes this way (``human_emulator/tasks/abandoned.py``), and the
-providers write their clients' configs and their state this way (``supervisor.py``).
+runtime keeps its outcomes this way (``human_emulator/tasks/abandoned.py``).
 
 ``try_lock`` takes an exclusive lock on a file or answers None at once when another
-process holds it: a solver slot (``human_emulator/tasks/slots.py``) or one Hub per state
-folder (``vpn_hub/runtime.py``). The lock ends when the returned file is closed or its
-process dies. Windows locks the file's first byte, so the file gets one when empty.
+process holds it: a solver slot (``human_emulator/tasks/slots.py``). The lock ends when the
+returned file is closed or its process dies. Windows locks the file's first byte, so the file gets one when empty.
 """
 import errno
 import os

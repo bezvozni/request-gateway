@@ -3,7 +3,6 @@ import asyncio
 import queue
 import unittest
 
-from request_gateway.route_provider.vpn_hub.follow import RouteFollower
 from request_gateway.session_manager.service import ROUTES_SECONDS, SEEN_SECONDS
 from request_gateway.session_manager.sites import SITES
 
@@ -41,24 +40,6 @@ async def until(condition, seconds=5):
             return
         await asyncio.sleep(0.01)
     raise AssertionError('condition not met')
-
-
-class RouteFollowerTests(unittest.TestCase):
-    """A client's copy of the route list follows the stream (D-155)."""
-
-    def test_the_copy_follows_the_events_and_is_none_while_down(self):
-        follower = RouteFollower(hub=None)
-        self.assertIsNone(follower.table())
-        follower.apply('snapshot', {'version': 4, 'ready': False,
-                                    'routes': [{'id': 'a', 'exit_ip': '1.1.1.1'}, {'id': 'b', 'exit_ip': '2.2.2.2'}]})
-        follower.apply('changed', {'version': 5, 'route': {'id': 'a', 'exit_ip': '1.1.1.9'}})
-        follower.apply('removed', {'version': 6, 'id': 'b'})
-        follower.apply('added', {'version': 7, 'route': {'id': 'c', 'exit_ip': '3.3.3.3'}})
-        follower.apply('ready', {'version': 8, 'ready': True})
-        self.assertEqual(follower.table(), (True, {'a': {'id': 'a', 'exit_ip': '1.1.1.9'},
-                                                   'c': {'id': 'c', 'exit_ip': '3.3.3.3'}}))
-        follower.apply('lost', {'error': 'closed'})
-        self.assertIsNone(follower.table())
 
 
 class FollowingServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -171,6 +152,7 @@ class FirstChecksDueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.due(), [(name, 'route-3') for name in sorted(SITES)])
 
     async def test_a_tor_route_is_due_only_where_tor_serves(self):
+        # Google, and neither Freelancehunt nor Upwork (D-121, D-124).
         await self.settled()
         await self.add('tor-1', '198.51.100.7', service='tor')
         self.assertEqual(self.due(), [('trends', 'tor-1')])

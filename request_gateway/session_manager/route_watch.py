@@ -36,7 +36,7 @@ class RouteWatch:
         ``watch`` (an older one, a test's fake) has none and leaves the service on
         reading the list."""
         if self.follower is None and callable(getattr(self.hub, 'watch', None)):
-            from request_gateway.route_provider.vpn_hub.follow import RouteFollower
+            from route_provider_client import RouteFollower
             self.follower = RouteFollower(self.hub).start()
         return self.follower
 
@@ -58,7 +58,7 @@ class RouteWatch:
         ready is what it had before this service started (providers send their lists again
         after a start), so it is known, not new. While the stream is down nothing is
         due; what came meanwhile is, once it is back."""
-        from request_gateway.route_provider.sources import serves
+        from route_provider_client import serves
         follower = self._follower()
         table = None if follower is None else follower.table()
         if table is None:

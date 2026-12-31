@@ -1,6 +1,6 @@
 # ADR-0122: Routes of a service whose exit rotates are not pinned to their first IP
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0157
 - **Date:** 2026-11-30
 - **Decided by:** the maintainer
 - **Cited as:** `D-122`; also in Psiphon's `provider.json` (`exit_ip_evidence`)
@@ -32,13 +32,11 @@ None recorded.
 - **Pros:** Psiphon's healthy routes went from about 20 to 63 within half an hour.
 - **Costs:** a rotating route's IP changes more often, and every change ends the sessions on it.
 
+## Amendments
+
+- **2026-12-31** (ADR-0157): the decision stands. It binds the route provider only, so its record
+  goes on in that service's repository, with the tests that guard it.
+
 ## Verification
 
-- `request_gateway/check.py` — the guard on `exit_ip_behavior` and `pin_discovery_exit`
-  (`check.py --quick`)
-- `tests/integration/route_provider/vpn_hub/test_hub.py` —
-  `test_rotating_service_keeps_health_after_exit_change`,
-  `test_pinned_service_still_rejects_exit_change`, `test_changed_exit_closes_the_route_connections`
-
-Not covered by a test: the guard in `request_gateway/check.py` itself (it runs on the real
-configuration, and no test feeds it a broken one).
+In the route provider's repository, under the same number. Nothing here can break it.

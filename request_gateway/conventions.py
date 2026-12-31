@@ -20,8 +20,9 @@ installing one is the owner's choice.
 - A unit test imports nothing from ``tests/integration``: ``--fast`` runs
   ``tests/unit`` alone, and an import would pull integration code into it.
 - Layers: a package imports only the layers below it (``ALLOWED``). The gateway sits
-  above the session manager, which uses the route provider, the human emulator and
-  the checkers (D-155: the route provider knows no sites).
+  above the session manager, which uses the human emulator and the checkers. Routes come
+  from the route provider's client, an installed package; ``route_provider`` itself, the
+  provider's server, is not imported anywhere (D-157).
 
 Lines and imports that broke a rule before the check existed are listed in
 ``KNOWN_LONG_LINES`` and ``KNOWN_LAYER_IMPORTS``. A change that cleans a file removes its
@@ -40,15 +41,14 @@ VERBATIM = {'docker/python-base.index.json'}
 
 # Which layers each layer may import (D-155). Tests and tooling may import anything.
 ALLOWED = {
-    'gateway': {'gateway', 'session_manager', 'route_provider', 'human_emulator', 'checkers', 'pinggy', 'shared'},
-    'session_manager': {'session_manager', 'route_provider', 'human_emulator', 'checkers', 'shared'},
+    'gateway': {'gateway', 'session_manager', 'human_emulator', 'checkers', 'pinggy', 'shared'},
+    'session_manager': {'session_manager', 'human_emulator', 'checkers', 'shared'},
     'human_emulator': {'human_emulator', 'shared'},
     'checkers': {'checkers', 'shared'},
-    'route_provider': {'route_provider', 'shared'},
-    'pinggy': {'pinggy', 'route_provider', 'shared'},
+    'pinggy': {'pinggy', 'shared'},
     'shared': {'shared'},
 }
-PACKAGES = ('session_manager', 'route_provider', 'human_emulator', 'checkers', 'pinggy', 'shared')
+PACKAGES = ('session_manager', 'human_emulator', 'checkers', 'pinggy', 'shared')
 
 # Imports against ALLOWED found when the check was written (2026-12-09), as
 # (importing module, imported module). Every one of them has since been moved into its
@@ -59,18 +59,12 @@ KNOWN_LAYER_IMPORTS = set()
 # grow its count; a file not listed may have none.
 KNOWN_LONG_LINES = {
     'request_gateway/session_manager/resource_http.py': 1,
-    'tests/integration/deployment/test_deploy.py': 2,
+    'tests/integration/deployment/test_deploy.py': 1,
     'tests/integration/human_emulator/test_resilience.py': 3,
-    'tests/integration/route_provider/test_network_tls_io.py': 11,
-    'tests/integration/route_provider/test_sources.py': 1,
-    'tests/integration/route_provider/vpn_hub/test_bootstrap_io.py': 1,
-    'tests/integration/route_provider/vpn_hub/test_hub.py': 6,
     'tests/integration/session_manager/test_resource_policies.py': 1,
     'tests/integration/session_manager/test_sessions.py': 2,
     'tests/unit/human_emulator/test_workflow.py': 1,
     'tests/unit/pinggy/test_health_view.py': 1,
-    'tests/unit/route_provider/providers/hide_me/test_adapter.py': 1,
-    'tests/unit/route_provider/vpn_hub/test_exclude.py': 1,
     'tests/unit/session_manager/test_resource_http.py': 1,
 }
 
@@ -95,7 +89,7 @@ def text_problems(name, raw):
 
 
 def module_name(name):
-    """``request_gateway/route_provider/sources.py`` → ``request_gateway.route_provider.sources``."""
+    """``request_gateway/checkers/challenges.py`` → ``request_gateway.checkers.challenges``."""
     parts = list(Path(name).with_suffix('').parts)
     if parts[-1] == '__init__':
         parts.pop()
@@ -246,6 +240,8 @@ def python_problems(name, text, seen, *, known_layer_imports, known_long):
     if name.startswith('tests/unit/'):
         found += [f'{name}:{line}: a unit test imports nothing from tests.integration'
                   for line in integration_imports(tree)]
+    found += [f'{name}:{line}: imports the route provider\'s server ({imported}); use route_provider_client'
+              for line, imported in imported_modules(tree) if imported.split('.')[0] == 'route_provider']
     if not is_test_module(name):
         found += [f'{name}:{line}: {call} without encoding=' for line, call in text_io_without_encoding(tree)]
         module = module_name(name)

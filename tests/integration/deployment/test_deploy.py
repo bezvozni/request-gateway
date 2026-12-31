@@ -1,9 +1,8 @@
-"""Tests for deploy.py and the deployment package: immutable release tracking, the route
-provider replaced under a live gateway, failure recovery, the gateway replaced
-beside its old container behind the edge, and the CLI run by its path."""
+"""Tests for deploy.py and the deployment package: immutable release tracking, failure
+recovery, the gateway replaced beside its old container behind the edge, the route provider
+left alone, and the CLI run by its path."""
 from __future__ import annotations
 
-import asyncio
 import io
 import json
 import os
@@ -12,19 +11,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
-
-from aiohttp import ClientSession, ClientTimeout, web
-from aiohttp.test_utils import TestServer
+from unittest.mock import patch
 
 import yaml
 
 import deploy
-from deployment.manager import DEPENDENCIES
-from request_gateway.route_provider.vpn_hub import health as hub_health
-from request_gateway.route_provider.vpn_hub.client import VPNHubClient
-from request_gateway.route_provider.network import headers
-from request_gateway.route_provider.vpn_hub.server import VPNHub
 
 
 def _fake_release(tag: str, suffix: str) -> dict[str, dict]:
@@ -71,7 +62,7 @@ class FakeDeploySystem:
             self.gateway_containers[gw['container_id']] = {'ref': gw['ref'], 'state': gw['state'], 'health': 'healthy'}
         self.new_containers = 0
         # What Compose does beside what it is asked: it recreates a container whose
-        # environment changed, dependencies included, and removes orphans.
+        # environment changed and removes orphans.
         self.config = {svc: (info.get('ref'), None) for svc, info in initial_running.items()}
         self.recreated: list[str] = []
         self.orphans = {'neighbour'}
@@ -120,14 +111,10 @@ class FakeDeploySystem:
     def stop_service(self, service: str, timeout: int = 60) -> None:
         self.events.append(('stop', service))
         self.running[service]['state'] = 'exited'
-        if service == 'routes':
-            self.hub_api_down = True
 
     def start_service(self, service: str) -> None:
         self.events.append(('start', service))
         self.running[service]['state'] = 'running'
-        if service == 'routes':
-            self.hub_api_down = False
 
     def service_running(self, service: str) -> bool:
         if service == deploy.EDGE:
@@ -185,12 +172,9 @@ class FakeDeploySystem:
             health = 'unhealthy' if ref == self.gateway_unhealthy_on_ref else 'healthy'
             self.gateway_containers[f'gw-new-{self.new_containers}'] = {'ref': ref, 'state': 'running', 'health': health}
             return
-        with_deps = list(services)
-        if not no_deps and {'pinggy', 'gateway'} & set(services) and 'routes' not in services:
-            with_deps.insert(0, 'routes')
-        for svc in with_deps:
+        for svc in services:
             ref = pinned_images[svc]
-            config = (ref, release if svc in ('routes', 'gateway') else None)
+            config = (ref, release if svc == 'gateway' else None)
             forced = force_recreate and svc in services
             if not forced and self.config.get(svc) == config and self.service_running(svc):
                 continue
@@ -203,8 +187,6 @@ class FakeDeploySystem:
             src = self.available_by_ref[ref]
             self.running[svc] = {**src, 'state': 'running', 'health': 'healthy',
                                  'container_id': f'{svc}-{len(self.recreated)}'}
-            if svc == 'routes':
-                self.hub_api_down = False
             if svc == 'gateway':
                 self.gateway_healthy = (ref != self.gateway_unhealthy_on_ref)
                 self.gateway_containers = {self.running['gateway']['container_id']: {
@@ -221,17 +203,9 @@ class FakeDeploySystem:
 
         if self.hub_api_down:
             return 0, None
-
-        if url.endswith('/v1/status') and method == 'GET':
-            return 200, {'providers': [], 'catalog': []}
         if url.endswith('/v1/routes') and method == 'GET':
             return 200, {'ready': True, 'routes': [dict(r) for r in self.routes]}
         return 404, None
-
-    def hub_calls(self):
-        """The route provider's API calls other than the health and status reads."""
-        return [e for e in self.events if e[0] == 'http' and e[2].startswith(self.hub_api)
-                and not e[2].endswith(('/v1/status', '/v1/routes'))]
 
 
 class DeployManagerTests(unittest.TestCase):
@@ -277,7 +251,7 @@ class DeployManagerTests(unittest.TestCase):
     def test_mismatch_visible_before_any_stop_or_replacement(self):
         v1 = _fake_release('gw-1', 'a')
         v2 = _fake_release('gw-2', 'b')
-        drifted_routes = _fake_release('manual', 'f')['routes']
+        drifted = _fake_release('manual', 'f')['pinggy']
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sys_fake = FakeDeploySystem(root, v1)
@@ -289,12 +263,12 @@ class DeployManagerTests(unittest.TestCase):
                             'images': deploy._strip_runtime_fields(v1)},
                 'previous': None,
             })
-            # Simulate out-of-band manual container replacement of routes.
-            sys_fake.running['routes'] = dict(drifted_routes)
-            sys_fake.available_by_ref[drifted_routes['ref']] = dict(drifted_routes)
+            # Simulate out-of-band manual container replacement of pinggy.
+            sys_fake.running['pinggy'] = dict(drifted)
+            sys_fake.available_by_ref[drifted['ref']] = dict(drifted)
 
             st = mgr.status()
-            self.assertTrue(any('routes:' in m and drifted_routes['ref'] in m for m in st['mismatches']))
+            self.assertTrue(any('pinggy:' in m and drifted['ref'] in m for m in st['mismatches']))
 
             # With fail_on_mismatch=True, deploy aborts before touching anything.
             sys_fake.events.clear()
@@ -307,34 +281,7 @@ class DeployManagerTests(unittest.TestCase):
             mgr.log = logs.append
             res = mgr.deploy(release='gw-2', fail_on_mismatch=False, poll_interval=0.1)
             self.assertTrue(any('DRIFT DETECTED before deploy' in line for line in logs))
-            self.assertEqual(res['previous']['images']['routes']['ref'], drifted_routes['ref'])
-
-    def test_deploy_and_rollback_replace_routes_without_a_drain(self):
-        """Nobody holds a route (D-154): compose replaces the route provider, nothing
-        waits for it, and no client's work is cut short (D-022)."""
-        v1 = _fake_release('gw-1', '1')
-        v2 = _fake_release('gw-2', '2')
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            sys_fake = FakeDeploySystem(root, v1)
-            sys_fake.register_release('gw-1', v1)
-            sys_fake.register_release('gw-2', v2)
-            mgr = deploy.DeployManager(system=sys_fake, logger=lambda _: None)
-
-            mgr.deploy(release='gw-2', poll_interval=0.5)
-            # Without the edge the old gateway frees the port first.
-            idx_stop_gw = sys_fake.events.index(('stop', 'gateway'))
-            (up,) = [e for e in sys_fake.events if e[0] == 'up']
-            self.assertLess(idx_stop_gw, sys_fake.events.index(up))
-            self.assertEqual(up[1], deploy.START_ORDER)
-            self.assertNotIn(('stop', 'routes'), sys_fake.events)
-            self.assertEqual(sys_fake.hub_calls(), [])
-
-            sys_fake.events.clear()
-            mgr.rollback(poll_interval=0.5)
-            self.assertNotIn(('stop', 'routes'), sys_fake.events)
-            self.assertEqual(sys_fake.hub_calls(), [])
-            self.assertEqual(sys_fake.running['routes']['ref'], v1['routes']['ref'])
+            self.assertEqual(res['previous']['images']['pinggy']['ref'], drifted['ref'])
 
     def test_status_counts_the_routes_without_listing_their_exit_ips(self):
         v1 = _fake_release('gw-1', '1')
@@ -369,7 +316,7 @@ class DeployManagerTests(unittest.TestCase):
             self.assertEqual([e[0] for e in sys_fake.events], ['pull'])
             self.assertEqual(mgr.load_state(), initial_state)
             self.assertEqual(sys_fake.running['gateway']['state'], 'running')
-            self.assertEqual(sys_fake.running['routes']['state'], 'running')
+            self.assertEqual(sys_fake.running['pinggy']['state'], 'running')
 
     def test_unhealthy_post_start_rolls_back_to_previous_immutable_images(self):
         v1 = _fake_release('gw-1', '1')
@@ -431,7 +378,7 @@ class DeployManagerTests(unittest.TestCase):
                 for svc in deploy.SERVICES:
                     self.assertEqual(up[2][svc], v1[svc]['image_id'])
 
-    def test_partial_deploy_only_gateway_leaves_routes_providers_and_tor_untouched(self):
+    def test_partial_deploy_only_gateway_leaves_pinggy_untouched(self):
         v1 = _fake_release('gw-1', '1')
         v2 = _fake_release('gw-2', '2')
         with tempfile.TemporaryDirectory() as tmp:
@@ -441,118 +388,56 @@ class DeployManagerTests(unittest.TestCase):
             mgr = deploy.DeployManager(system=sys_fake, logger=lambda _: None)
 
             res = mgr.deploy(release='gw-2', services=('gateway',), poll_interval=0.1)
-            # Only gateway was pulled, stopped, and started with no_deps=True; routes untouched.
+            # Only gateway was pulled, stopped and started.
             self.assertIn(('pull', 'gw-2', ('gateway',)), sys_fake.events)
-            self.assertNotIn(('stop', 'routes'), sys_fake.events)
+            self.assertNotIn(('stop', 'pinggy'), sys_fake.events)
             up_events = [e for e in sys_fake.events if e[0] == 'up']
             self.assertEqual(len(up_events), 1)
             self.assertEqual(up_events[0][1], ('gateway',))
-            self.assertTrue(up_events[0][4])  # no_deps=True
             # State records new gateway digest and keeps v1 digests for untouched services.
             self.assertEqual(res['current']['images']['gateway']['ref'], v2['gateway']['ref'])
-            for svc in (*deploy.PROVIDERS, 'routes', 'pinggy', 'tor'):
-                self.assertEqual(res['current']['images'][svc]['ref'], v1[svc]['ref'])
+            self.assertEqual(res['current']['images']['pinggy']['ref'], v1['pinggy']['ref'])
 
-    def test_provider_only_deploy_keeps_the_hub_and_gateway_running(self):
-        # The Hub rereads the provider's route file: no drain, no restart.
+    def test_without_the_edge_both_services_start_together_after_the_old_gateway(self):
         v1 = _fake_release('gw-1', '1')
         v2 = _fake_release('gw-2', '2')
         with tempfile.TemporaryDirectory() as tmp:
             sys_fake = FakeDeploySystem(Path(tmp), v1)
             sys_fake.register_release('gw-2', v2)
             mgr = deploy.DeployManager(system=sys_fake, logger=lambda _: None)
-            res = mgr.deploy(release='gw-2', services=('psiphon',), poll_interval=0.1)
-            self.assertEqual(sys_fake.hub_calls(), [])
-            self.assertEqual([e for e in sys_fake.events if e[0] == 'stop'], [])
-            up_events = [e for e in sys_fake.events if e[0] == 'up']
-            self.assertEqual([e[1] for e in up_events], [('psiphon',)])
-            self.assertEqual(res['current']['images']['psiphon']['ref'], v2['psiphon']['ref'])
-            for svc in ('routes', 'gateway'):
-                self.assertEqual(res['current']['images'][svc]['ref'], v1[svc]['ref'])
-
-    def test_routes_deploy_keeps_the_gateway_running(self):
-        # The gateway's sessions keep their routes: the new provider lists them again with
-        # the same ids and exit IPs. Nothing is drained, the gateway is not stopped.
-        v1 = _fake_release('gw-1', '1')
-        v2 = _fake_release('gw-2', '2')
-        with tempfile.TemporaryDirectory() as tmp:
-            sys_fake = FakeDeploySystem(Path(tmp), v1)
-            sys_fake.register_release('gw-2', v2)
-            log = []
-            mgr = deploy.DeployManager(system=sys_fake, logger=log.append)
-            res = mgr.deploy(release='gw-2', services=('routes',), poll_interval=0.1)
-            self.assertIn('The gateway keeps running while routes is replaced '
-                          '(nobody holds a route: nothing to drain).', log)
-            self.assertEqual([e for e in sys_fake.events if e[0] == 'stop'], [])
-            self.assertEqual([e[1] for e in sys_fake.events if e[0] == 'up'], [('routes',)])
-            self.assertEqual(sys_fake.hub_calls(), [])
-            self.assertEqual(res['current']['images']['routes']['ref'], v2['routes']['ref'])
-            self.assertEqual(res['current']['images']['gateway']['ref'], v1['gateway']['ref'])
-
-    def test_without_the_edge_routes_and_a_new_gateway_start_together(self):
-        v1 = _fake_release('gw-1', '1')
-        v2 = _fake_release('gw-2', '2')
-        with tempfile.TemporaryDirectory() as tmp:
-            sys_fake = FakeDeploySystem(Path(tmp), v1)
-            sys_fake.register_release('gw-2', v2)
-            mgr = deploy.DeployManager(system=sys_fake, logger=lambda _: None)
-            mgr.deploy(release='gw-2', services=('routes', 'gateway'), poll_interval=0.1)
+            mgr.deploy(release='gw-2', poll_interval=0.1)
             (up,) = [e for e in sys_fake.events if e[0] == 'up']
-            self.assertEqual(up[1], ('routes', 'gateway'))
+            self.assertEqual(up[1], ('pinggy', 'gateway'))
             self.assertLess(sys_fake.events.index(('stop', 'gateway')), sys_fake.events.index(up))
-            self.assertNotIn(('stop', 'routes'), sys_fake.events)
 
-    @staticmethod
-    def _single_tunnels_release(suffix):
-        """An older running stack: one tunnels container, no provider containers."""
-        old = {svc: info for svc, info in _fake_release('gw-1', suffix).items() if svc in ('routes', 'gateway', 'tor')}
-        repo = 'ghcr.io/example/request-gateway-tunnels'
-        old['tunnels'] = {
-            'ref': f'{repo}@sha256:{suffix * 64}', 'image_id': f'sha256:{suffix * 64}',
-            'repo_digest': f'{repo}@sha256:{suffix * 64}', 'configured_image': f'{repo}:gw-1',
-            'state': 'running', 'health': 'healthy', 'container_id': f'tunn{suffix * 8}',
-        }
-        return old
-
-    def test_first_deploy_from_one_tunnels_container_starts_every_provider_before_the_hub(self):
-        old = self._single_tunnels_release('1')
-        new = _fake_release('gw-2', '2')
+    def test_a_deploy_neither_waits_for_the_route_provider_nor_asks_it(self):
+        # It is a stack of its own (D-157): down, it stops no deploy and no rollback.
+        v1 = _fake_release('gw-1', '1')
         with tempfile.TemporaryDirectory() as tmp:
-            sys_fake = FakeDeploySystem(Path(tmp), old)
-            sys_fake.register_release('gw-2', new)
+            sys_fake = FakeDeploySystem(Path(tmp), v1)
+            sys_fake.register_release('gw-2', _fake_release('gw-2', '2'))
+            sys_fake.hub_api_down = True
             mgr = deploy.DeployManager(system=sys_fake, logger=lambda _: None)
-            res = mgr.deploy(release='gw-2', poll_interval=0.1)
-            up_events = [e for e in sys_fake.events if e[0] == 'up']
-            self.assertEqual(len(up_events), 1)
-            self.assertEqual(up_events[0][1], deploy.START_ORDER)
-            # Routes first: the providers and tor send their routes to it.
-            self.assertLess(deploy.START_ORDER.index('routes'),
-                            min(deploy.START_ORDER.index(p) for p in (*deploy.PROVIDERS, 'tor')))
-            # The solver's entry follows the routes it lets the solver into.
-            self.assertLess(deploy.START_ORDER.index('routes'), deploy.START_ORDER.index('pinggy'))
-            self.assertLess(deploy.START_ORDER.index('pinggy'), deploy.START_ORDER.index('gateway'))
-            self.assertNotIn('tunnels', up_events[0][1])
-            for svc in deploy.SERVICES:
-                self.assertEqual(res['current']['images'][svc]['ref'], new[svc]['ref'])
+            mgr.deploy(release='gw-2', poll_interval=0.1)
+            mgr.rollback(poll_interval=0.1)
+            self.assertEqual([e for e in sys_fake.events if e[0] == 'http' and e[2].startswith(sys_fake.hub_api)], [])
+            self.assertEqual(mgr.status()['routes'], {'status_code': 0, 'body': None})
 
-    def test_failed_first_deploy_rolls_back_hub_and_gateway_and_keeps_the_new_providers(self):
-        old = self._single_tunnels_release('1')
-        new = _fake_release('gw-2', '2')
+    def test_rollback_to_a_release_from_before_the_split_moves_only_this_stack(self):
+        # The record of such a release names the provider's services too.
+        v1, v2 = _fake_release('gw-1', '1'), _fake_release('gw-2', '2')
         with tempfile.TemporaryDirectory() as tmp:
-            sys_fake = FakeDeploySystem(Path(tmp), old)
-            sys_fake.register_release('gw-2', new)
-            sys_fake.gateway_unhealthy_on_ref = new['gateway']['ref']
+            sys_fake = FakeDeploySystem(Path(tmp), v2)
+            sys_fake.register_release('gw-1', v1)
             mgr = deploy.DeployManager(system=sys_fake, logger=lambda _: None)
-            with self.assertRaisesRegex(deploy.DeployError, 'rolled back to previous immutable images'):
-                mgr.deploy(release='gw-2', health_timeout=1.0, poll_interval=0.5)
-            rollback = [e for e in sys_fake.events if e[0] == 'up'][-1]
-            # The old tunnels service is not in compose.yaml any more; providers stay on the new images.
-            self.assertEqual(rollback[1], ('routes', 'tor', 'gateway'))
-            # A release from before the pinggy service has none: pinggy stays on the new image.
-            for svc in (*deploy.PROVIDERS, 'pinggy'):
-                self.assertEqual(rollback[2][svc], new[svc]['ref'])
-            for svc in ('tor', 'routes', 'gateway'):
-                self.assertEqual(sys_fake.running[svc]['ref'], old[svc]['ref'])
+            old = {**v1, 'routes': {**v1['pinggy'], 'ref': 'ghcr.io/example/routes@sha256:' + '1' * 64}}
+            mgr.save_state({'current': {'release': 'gw-2', 'images': deploy._strip_runtime_fields(v2)},
+                            'previous': {'release': 'gw-1', 'images': deploy._strip_runtime_fields(old)}})
+            mgr.rollback(poll_interval=0.1)
+            for up in [e for e in sys_fake.events if e[0] == 'up']:
+                self.assertNotIn('routes', (*up[1], *up[2]))
+            self.assertEqual({svc: info['ref'] for svc, info in sys_fake.running.items()},
+                             {svc: v1[svc]['ref'] for svc in deploy.SERVICES})
 
 
 class PartialDeployTests(unittest.TestCase):
@@ -581,9 +466,9 @@ class PartialDeployTests(unittest.TestCase):
 
     def test_force_recreates_the_selected_service_alone(self):
         self.sys.register_release('gw-2', self.v1)   # the same images under a new tag
-        self.deploy('psiphon', force=True)
-        self.assertEqual(self.sys.recreated, ['psiphon'])
-        self.assert_untouched('psiphon')
+        self.deploy('pinggy', force=True)
+        self.assertEqual(self.sys.recreated, ['pinggy'])
+        self.assert_untouched('pinggy')
 
     def test_force_on_the_whole_stack_recreates_every_service(self):
         self.sys.register_release('gw-2', self.v1)
@@ -592,52 +477,53 @@ class PartialDeployTests(unittest.TestCase):
         self.assertEqual(list(self.sys.gateway_containers), ['gw-new-1'])
         self.assertEqual(self.sys.orphans, set())
 
-    def test_the_solver_entry_does_not_bring_routes_along(self):
-        self.deploy('pinggy')
-        self.assertEqual(self.sys.recreated, ['pinggy'])
-        self.assert_untouched('pinggy')
+    def test_naming_every_service_still_leaves_other_containers_of_the_project(self):
+        # The route provider's containers of an older release stay for a rollback (DEPLOY.md).
+        self.deploy(*deploy.SERVICES)
+        self.assertEqual(self.sys.orphans, {'neighbour'})
+        self.assertEqual(self.sys.running['pinggy']['ref'], self.v2['pinggy']['ref'])
 
     def test_a_stopped_service_outside_the_selection_stays_stopped(self):
-        self.v1['tor'] = {**self.v1['tor'], 'state': 'exited'}
-        self.sys.running['tor'] = dict(self.v1['tor'])
-        self.deploy('opera')
-        self.assertEqual(self.sys.recreated, ['opera'])
-        self.assert_untouched('opera')
+        self.v1['pinggy'] = {**self.v1['pinggy'], 'state': 'exited'}
+        self.sys.running['pinggy'] = dict(self.v1['pinggy'])
+        self.deploy('gateway')
+        self.assertEqual(self.sys.recreated, [])
+        self.assert_untouched('gateway')
 
-    def test_a_stopped_gateway_or_edge_does_not_fail_or_start_with_a_provider(self):
+    def test_a_stopped_gateway_or_edge_does_not_fail_or_start_with_pinggy(self):
         self.v1['gateway'] = {**self.v1['gateway'], 'state': 'exited'}
         self.sys.running['gateway'] = dict(self.v1['gateway'])
         self.sys.edge_running = False
-        self.deploy('opera')
+        self.deploy('pinggy')
         self.assertFalse(self.sys.edge_running)
-        self.assert_untouched('opera')
+        self.assert_untouched('pinggy')
 
-    def test_a_failed_provider_goes_back_alone_and_the_gateway_is_not_stopped(self):
-        self.sys.up_fails_at = ('warp', self.v2['warp']['ref'])
+    def test_a_failed_pinggy_goes_back_alone_and_the_gateway_is_not_stopped(self):
+        self.sys.up_fails_at = ('pinggy', self.v2['pinggy']['ref'])
         with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
-            self.deploy('opera', 'warp')
-        # opera was replaced before warp failed: both go back, nothing else moves.
-        self.assertEqual(self.sys.recreated, ['opera', 'opera', 'warp'])
-        for svc in ('opera', 'warp'):
+            self.deploy('pinggy')
+        self.assertEqual((self.sys.running['pinggy']['ref'], self.sys.running['pinggy']['state']),
+                         (self.v1['pinggy']['ref'], 'running'))
+        self.assertEqual([e for e in self.sys.events if e[0] in ('stop', 'stop_container')], [])
+        self.assert_untouched('pinggy')
+
+    def test_a_start_that_fails_halfway_puts_back_what_compose_had_replaced(self):
+        # Without the edge both services start in one Compose call.
+        self.sys.edge_running = False
+        self.sys.up_fails_at = ('gateway', self.v2['gateway']['ref'])
+        with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
+            self.deploy('pinggy', 'gateway')
+        self.assertEqual(self.sys.recreated, ['pinggy', 'pinggy', 'gateway'])
+        for svc in deploy.SERVICES:
             self.assertEqual((self.sys.running[svc]['ref'], self.sys.running[svc]['state']),
                              (self.v1[svc]['ref'], 'running'))
-        self.assertEqual([e for e in self.sys.events if e[0] in ('stop', 'stop_container')], [])
-        self.assert_untouched('opera', 'warp')
-
-    def test_a_service_compose_never_reached_is_not_replaced_by_the_rollback(self):
-        self.sys.up_fails_at = ('opera', self.v2['opera']['ref'])
-        with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
-            self.deploy('opera', 'warp')
-        self.assertEqual(self.sys.recreated, ['opera'])
-        self.assert_untouched('opera')
 
     def test_a_failed_full_deploy_leaves_a_gateway_it_had_not_reached(self):
-        self.sys.up_fails_at = ('opera', self.v2['opera']['ref'])
+        self.sys.up_fails_at = ('pinggy', self.v2['pinggy']['ref'])
         with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
             self.mgr.deploy(release='gw-2', health_timeout=1.0, poll_interval=0.5)
         self.assertEqual(self.sys.running['gateway'], self.v1['gateway'])
-        self.assertEqual({svc: self.sys.running[svc]['ref'] for svc in deploy.SERVICES},
-                         {svc: self.v1[svc]['ref'] for svc in deploy.SERVICES})
+        self.assertEqual(self.sys.running['pinggy']['ref'], self.v1['pinggy']['ref'])
 
     def test_a_rollout_cut_short_with_two_gateways_goes_back_to_one(self):
         def refuse(container, timeout):
@@ -650,10 +536,14 @@ class PartialDeployTests(unittest.TestCase):
         self.assertEqual(len(self.sys.gateway_containers), 1)
         self.assert_untouched('gateway')
 
-    def test_the_known_dependencies_are_those_of_compose(self):
+    def test_the_stack_joins_the_route_provider_and_depends_on_no_service(self):
+        # Compose recreates or starts a dependency beside the selected service.
         stack = yaml.safe_load((Path(deploy.__file__).resolve().parent / 'compose.yaml').read_text(encoding='utf-8'))
-        found = {name for service in stack['services'].values() for name in service.get('depends_on', ())}
-        self.assertEqual(found, set(DEPENDENCIES))
+        self.assertEqual(set(stack['services']), {*deploy.SERVICES, deploy.EDGE})
+        self.assertEqual([name for name, service in stack['services'].items() if service.get('depends_on')], [])
+        self.assertIs(stack['networks']['routes-net']['external'], True)
+        for service in deploy.SERVICES:
+            self.assertIn('routes-net', stack['services'][service]['networks'])
 
 
 class BlueGreenGatewayTests(unittest.TestCase):
@@ -717,14 +607,6 @@ class BlueGreenGatewayTests(unittest.TestCase):
         self.mgr.deploy(release='gw-2', services=('gateway',), poll_interval=0.1)
         self.assertLess(self.index(('rm', 'gw-left', False)), self.index(self.scale_ups()[0]))
 
-    def test_routes_is_replaced_under_the_old_gateway_before_the_new_one_starts(self):
-        self.mgr.deploy(release='gw-2', services=('routes', 'gateway'), poll_interval=0.1)
-        self.assertNotIn(('stop', 'gateway'), self.sys.events)
-        self.assertNotIn(('stop', 'routes'), self.sys.events)
-        (up,) = self.scale_ups()
-        self.assertEqual([e[1] for e in self.sys.events if e[0] == 'up'], [('routes',), ('gateway',)])
-        self.assertEqual(self.sys.hub_calls(), [])
-
     def test_without_the_edge_the_old_gateway_frees_the_port_and_the_edge_starts(self):
         self.sys.edge_running = False
         self.mgr.deploy(release='gw-2', services=('gateway',), poll_interval=0.1)
@@ -738,9 +620,9 @@ class BlueGreenGatewayTests(unittest.TestCase):
         # A gateway from before the edge still publishes the port: the deploy goes on.
         self.sys.edge_running = False
         self.sys.edge_start_error = deploy.DeployError('port is already allocated')
-        res = self.mgr.deploy(release='gw-2', services=('routes', 'gateway'), poll_interval=0.1)
+        res = self.mgr.deploy(release='gw-2', services=('gateway',), poll_interval=0.1)
         self.assertIn(('start_edge',), self.sys.events)
-        self.assertEqual(res['current']['images']['routes']['ref'], self.v2['routes']['ref'])
+        self.assertEqual(res['current']['images']['gateway']['ref'], self.v2['gateway']['ref'])
 
 
 class DeployCommandTests(unittest.TestCase):
@@ -767,11 +649,11 @@ class DeployCommandTests(unittest.TestCase):
                           '--no-recreate', '--scale', 'gateway=2', 'gateway'])
 
     def test_orphans_go_and_containers_are_forced_only_when_asked(self):
-        self.sys.up_services(['routes'], {}, release='gw-2', force_recreate=True, remove_orphans=True)
+        self.sys.up_services(['pinggy'], {}, release='gw-2', force_recreate=True, remove_orphans=True)
         command = self.calls[-1]
         self.assertEqual(command[command.index('up'):],
                          ['up', '-d', '--no-build', '--pull', 'never', '--remove-orphans', '--force-recreate',
-                          'routes'])
+                          'pinggy'])
 
     def test_the_edge_is_fetched_only_when_missing(self):
         self.sys.start_edge()
@@ -791,7 +673,7 @@ class DeployCliTests(unittest.TestCase):
     deployment package does the work."""
 
     def test_the_stack_root_is_the_folder_of_deploy_py(self):
-        # Compose takes .env and config/ from there, whatever the working directory (D-132).
+        # Compose takes .env from there, whatever the working directory (D-132).
         self.assertEqual(deploy.DeploySystem().root, Path(deploy.__file__).resolve().parent)
 
     def test_the_cli_runs_by_its_absolute_path_from_another_folder(self):
@@ -862,21 +744,20 @@ class DeployCliTests(unittest.TestCase):
         manager.assert_not_called()
         self.assertIn('does not exist', err)
 
-    def test_a_private_folder_with_env_runs_and_warns_without_config(self):
+    def test_a_private_folder_with_env_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             checkout, private = Path(tmp) / 'checkout', Path(tmp) / 'private'
             checkout.mkdir()
             private.mkdir()
             (private / '.env').write_text('RELEASE=gw-1\n', encoding='utf-8')
-            code, manager, err = self._main(['--private-dir', str(private), 'deploy'], checkout=checkout)
+            code, manager, _ = self._main(['--private-dir', str(private), 'deploy'], checkout=checkout)
         self.assertEqual(code, 0)
         self.assertEqual(manager.call_args.args[0].private_dir, private.resolve())
-        self.assertIn('no config/', err)
 
 
 class PrivateFolderTests(unittest.TestCase):
     """The stack's private files may lie outside the checkout (D-132): Compose gets that
-    .env and CONFIG_DIR, and the deploy's record and override go there too."""
+    .env, and the deploy's record and override go there too."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -899,16 +780,14 @@ class PrivateFolderTests(unittest.TestCase):
 
     def test_without_a_private_folder_compose_reads_the_checkout(self):
         self._system().pull_release('gw-2')
-        command, env, _ = self.calls[-1]
+        command, _, _ = self.calls[-1]
         self.assertNotIn('--env-file', command)
-        self.assertNotIn('CONFIG_DIR', env)
 
-    def test_a_private_folder_gives_compose_its_env_file_and_config(self):
+    def test_a_private_folder_gives_compose_its_env_file(self):
         self._system(private_dir=self.private).pull_release('gw-2')
         command, env, _ = self.calls[-1]
         self.assertEqual(command[:6], ['docker', 'compose', '-p', 'request-gateway',
                                        '--env-file', str(self.private.resolve() / '.env')])
-        self.assertEqual(env['CONFIG_DIR'], (self.private.resolve() / 'config').as_posix())
         self.assertEqual(env['RELEASE'], 'gw-2')
 
     def test_the_override_is_written_in_the_private_folder_and_removed(self):
@@ -930,129 +809,6 @@ class PrivateFolderTests(unittest.TestCase):
             system = self._system(private_dir=self.private)
         self.assertEqual((system.registry, system.default_release), ('registry.example/rg', 'gw-7'))
         self.assertEqual(deploy.DeployManager(system).state_path, self.private.resolve() / deploy.STATE_FILENAME)
-
-    def test_every_config_mount_follows_config_dir(self):
-        compose = (Path(deploy.__file__).resolve().parent / 'compose.yaml').read_text(encoding='utf-8')
-        mounts = [line.strip() for line in compose.splitlines() if ':/config' in line]
-        self.assertEqual(len(mounts), 3)
-        for line in mounts:
-            self.assertEqual(line, '- ${CONFIG_DIR:-./config}:/config:ro')
-
-
-class LiveRoutesIntegrationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_a_route_given_before_deploy_carries_bytes_after_deploy_and_rollback(self):
-        """Real route provider HTTP API + proxy (D-022, D-154): a route given before
-        the deploy carries bytes after it and after the rollback, through the same proxy URL.
-
-        Nothing is drained or restored: the new provider lists the same route once its
-        check sees the exit IP again, and until then answers that it does not list it."""
-        target = '1.1.1.1'
-        bytes_served = 0
-
-        async def upstream(reader, writer):
-            nonlocal bytes_served
-            try:
-                await headers(reader)
-                writer.write(b'HTTP/1.1 200 OK\r\n\r\n')
-                await writer.drain()
-                await headers(reader)
-                bytes_served += 1
-                writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nalive')
-                await writer.drain()
-            finally:
-                writer.close()
-                await writer.wait_closed()
-
-        with tempfile.TemporaryDirectory() as root_str:
-            root = Path(root_str)
-            async with await asyncio.start_server(upstream, '127.0.0.1', 0) as origin:
-                origin_port = origin.sockets[0].getsockname()[1]
-
-                def make_hub(*, checked):
-                    h = VPNHub({'providers': [{'id': 'fixture', 'upstream': f'http://127.0.0.1:{origin_port}'}]}, root / 'hub')
-                    h.providers['fixture'].healthy = checked
-                    h.providers['fixture'].exit_ip = target if checked else None
-                    return h
-
-                replaced = []
-                current_hub = [make_hub(checked=True)]
-
-                async def dispatch_api(request):
-                    return await current_hub[0].api(request)
-
-                async def dispatch_proxy(reader, writer):
-                    await current_hub[0].proxy(reader, writer)
-
-                app = web.Application()
-                app.router.add_route('*', '/{path:.*}', dispatch_api)
-                async with TestServer(app) as api, await asyncio.start_server(dispatch_proxy, '127.0.0.1', 0) as proxy:
-                    proxy_port = proxy.sockets[0].getsockname()[1]
-                    current_hub[0].config['proxy_port'] = proxy_port
-                    hub_url = str(api.make_url('/')).rstrip('/')
-
-                    v1 = _fake_release('gw-1', '1')
-                    v2 = _fake_release('gw-2', '2')
-                    real_http = deploy.DeploySystem(root=root, hub_api=hub_url, gateway_api='http://127.0.0.1:1')
-
-                    class HybridSystem(FakeDeploySystem):
-                        def sleep(self, seconds):
-                            real_http.sleep(seconds)
-
-                        def monotonic(self):
-                            return real_http.monotonic()
-
-                        def http(self, method, url, payload=None, timeout=10.0):
-                            if url.startswith(hub_url):
-                                return real_http.http(method, url, payload=payload, timeout=timeout)
-                            return super().http(method, url, payload=payload, timeout=timeout)
-
-                        def up_services(self, services, pinned_images, *, release, no_deps=False, **kwargs):
-                            if 'routes' in services:
-                                # Compose stops the old container (SIGTERM) and starts the new one.
-                                current_hub[0].stop_event.set()
-                                fresh = make_hub(checked=False)
-                                fresh.config['proxy_port'] = proxy_port
-                                current_hub[0] = fresh
-                                replaced.append(release)
-                            super().up_services(services, pinned_images, release=release, no_deps=no_deps, **kwargs)
-
-                    hybrid = HybridSystem(root, v1)
-                    hybrid.hub_api = hub_url
-                    hybrid.register_release('gw-1', v1)
-                    hybrid.register_release('gw-2', v2)
-                    mgr = deploy.DeployManager(system=hybrid, logger=lambda _: None)
-
-                    client = VPNHubClient(hub_url)
-
-                    async def carries(path):
-                        fresh = current_hub[0]
-                        # Unchecked, the new provider does not list the route: it answers so.
-                        self.assertIsNone(await asyncio.to_thread(client.route, route['id']))
-                        await fresh.check(fresh.providers['fixture'])   # its exit IP again
-                        self.assertEqual((await asyncio.to_thread(client.route, route['id']))['exit_ip'], target)
-                        async with ClientSession(timeout=ClientTimeout(total=5)) as http:
-                            async with http.get(f'http://{target}/{path}', proxy=route['proxy_url']) as resp:
-                                self.assertEqual((resp.status, await resp.text()), (200, 'alive'))
-
-                    with patch.object(hub_health, 'observe_ip', new=AsyncMock(return_value=target)):
-                        route = await asyncio.to_thread(client.next, domains=[target])
-                        self.assertEqual((route['id'], route['exit_ip']), ('fixture', target))
-
-                        # --- Phase A: deploy; nothing waits for the route given before it ---
-                        deploy_result = await asyncio.wait_for(asyncio.to_thread(
-                            mgr.deploy, release='gw-2', pull=False, poll_interval=0.05), timeout=10)
-                        self.assertEqual(replaced, ['gw-2'])
-                        self.assertEqual(deploy_result['current']['images']['routes']['ref'], v2['routes']['ref'])
-                        await carries('after-deploy')
-
-                        # --- Phase B: rollback; the same proxy URL carries bytes once more ---
-                        rb_result = await asyncio.wait_for(asyncio.to_thread(
-                            mgr.rollback, poll_interval=0.05), timeout=10)
-                        # The release before the first deploy was not recorded.
-                        self.assertEqual(replaced, ['gw-2', 'unrecorded'])
-                        self.assertEqual(rb_result['current']['images']['routes']['ref'], v1['routes']['ref'])
-                        await carries('after-rollback')
-                        self.assertEqual(bytes_served, 2)
 
 
 if __name__ == '__main__':

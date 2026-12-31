@@ -9,9 +9,14 @@ needs between requests, recognises CAPTCHA and anti-bot pages, has a paid servic
 a CAPTCHA when it can, and returns the site's answer.
 
 ```
-collector -> request gateway -> session manager -> route provider (VPN providers, Tor)
+collector -> request gateway -> session manager -> route provider (another repository: VPN, Tor)
                                                 -> solver (paid CAPTCHA services)
 ```
+
+The routes come from the **route provider**, a service with its own repository
+([route-provider](https://github.com/bezvozni/route-provider)), releases and Compose stack. The gateway needs one
+running; without it, it starts and answers `503`. This repository holds the provider's client
+only, as a pinned package (`vendor/`).
 
 The gateway knows nothing about what a site serves. It knows only how fast a site may be
 asked and which protection pages (CAPTCHA, Cloudflare, PerimeterX, Google's gates) the
@@ -25,62 +30,48 @@ All code is in the Python package `request_gateway/`.
 |---|---|---|
 | Request gateway | `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `telemetry.py`, `client.py` | The HTTP API on port `18890`. `GET /v1/fetch?url=` returns a page. Keeps a pool of sessions per site and the pauses between requests. `client.py` is a one-file SDK for collectors. |
 | Session manager | `session_manager/` | A session is a route plus cookies and a User-Agent. Opens a site on a route, recognises and solves a CAPTCHA, replaces a session that was blocked. Per-site settings in `sites.py`, per-site rules in `resources/`. |
-| Route provider | `route_provider/` | Routes: checked exit IPs from the VPN providers and Tor, behind one HTTP proxy (`18888`) and one API (`18889`). Knows nothing about sites. |
-| VPN providers | `route_provider/providers/<name>/`, `route_provider/tor/` | One container per provider (Opera, Psiphon, hide.me, Proton, Cloudflare WARP, Tor). Each runs its clients and sends its list of routes to the route provider. |
 | Solver | `human_emulator/` | Paid CAPTCHA services: CaptchaAI, CapSolver, Capzy, The Impulse. |
 | Solver's entry | `pinggy/` | A Pinggy Pro tunnel that lets a solving service reach one route for one solve, by a short-lived grant (`18886`). |
 | Checkers | `checkers/` | Throughput per site and route, and the classifiers that tell a protection page from the site's own answer. |
 | Shared helpers | `shared/` | Proxy request parsing, JSON over HTTP, `Retry-After`, environment readers, JSON log lines, atomic files. |
 
-Each layer imports only the layers below it; `check.py` enforces this (see
+The client of the route provider, `route_provider_client`, is an installed package
+(`ci/requirements-provider.txt`). Each layer imports only the layers below it; `check.py` enforces this (see
 [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Containers
 
-`compose.yaml` runs the whole stack. Only the ports in the last column are published,
+`compose.yaml` runs this stack; the route provider's own stack runs beside it, and both share
+the Docker network `ROUTES_NETWORK`. Only the ports in the last column are published,
 and only on `127.0.0.1`. Each image is `IMAGE_REGISTRY/<image>`, by default
 `ghcr.io/bezvozni/request-gateway/<image>`.
 
 | Service | Image | Role | Host port |
 |---|---|---|---|
-| `opera` | `opera` | Opera's regional proxies and a pool of direct exits | — |
-| `psiphon` | `psiphon` | Independent Psiphon clients | — |
-| `hide-me` | `hide-me` | hide.me locations | — |
-| `proton` | `proton` | Proton VPN over WireGuard (`wireproxy`), from your configs in `config/wireproxy/` | — |
-| `warp` | `warp` | Cloudflare WARP (`usque`), from your registration in `config/warp/` | — |
-| `tor` | `tor` | A Tor client that keeps a stock of circuits (`TOR_CIRCUITS`, default 6) | — |
-| `routes` | `routes` | The route provider: checks every exit and hands out routes | `18888` (proxy), `18889` (API) |
 | `pinggy` | `pinggy` | The solver's entry from the internet | `18886` (grants API) |
 | `gateway` | `gateway` | The request gateway and the session manager in one process | — (the edge holds its port) |
 | `edge` | `caddy`, pinned by digest | Forwards the gateway port to every running gateway container, so a new gateway replaces the old one without downtime | `18890` |
 
-A provider with nothing to run starts and sends an empty list: Psiphon with
-`PSIPHON_COUNT=0`, hide.me with `HIDE_ME_COUNTRIES=,`, Opera with `OPERA_REGIONS=,` and
-`OPERA_DIRECT_ENABLED=0`, Proton and WARP without their configs. An empty value in `.env`
-does not turn a provider off: compose then uses the default.
-
 ## Quick start
 
 You need an x86-64 (amd64) host with Docker Engine 25 or later and the `docker compose`
-plugin: several provider images download amd64-only binaries, and the gateway's health
-check uses `start_interval`. Python 3.11 is needed only for `deploy.py`, the SDK and the
-tests.
+plugin (the gateway's health check uses `start_interval`), and a running route provider: its
+stack creates the network this one joins, so it starts first. Python 3.11 is needed only for
+`deploy.py`, the SDK and the tests.
 
 ```bash
 git clone https://github.com/bezvozni/request-gateway.git
 cd request-gateway
 cp .env.example .env                                # every setting has a working default
-docker compose -p request-gateway up -d --build     # builds all images from source
+docker compose -p request-gateway up -d --build     # builds both images from source
 curl -s http://127.0.0.1:18890/v1/health
 ```
 
 `deploy.py` manages the compose project `request-gateway`; give your own compose
 commands the same `-p request-gateway`, so both act on one stack.
 
-Routes appear within a minute: the providers start their clients and send their routes,
-and the route provider checks each exit before it hands it out
-(`curl -s http://127.0.0.1:18889/v1/routes` shows `ready: true` when the first round of
-checks is done). Then fetch a page:
+When the route provider has routes (`curl -s http://127.0.0.1:18889/v1/routes` shows
+`ready: true` after its first round of checks), fetch a page:
 
 ```bash
 curl -s "http://127.0.0.1:18890/v1/fetch?url=https://trends.google.com/trends/?geo=US"
@@ -240,10 +231,10 @@ if session.check(url, response) == 'replaced':
 session.close()
 ```
 
-## The route provider API (port 18889)
+## The route provider (port 18889)
 
-A client that only needs an exit IP can use the route provider directly, without the
-gateway. Nobody leases a route: the provider hands it to whoever asks and keeps nothing
+This is what the gateway relies on; the whole contract is `CONTRACT.md` in the provider's
+repository, and `tests/support/routes.py` is a stub that keeps it. Nobody leases a route: the provider hands it to whoever asks and keeps nothing
 for the client.
 
 - `POST /v1/routes/next` with `{"domains": [...], "exclude": [...], "source": "tor" | "vpn"}`
@@ -270,10 +261,10 @@ for the client.
 ```bash
 curl -s -X POST http://127.0.0.1:18889/v1/routes/next -d '{"domains": ["example.com"]}'
 curl -N http://127.0.0.1:18889/v1/routes/watch
-python -X utf8 -B -m request_gateway.route_provider.vpn_hub.client capacity   # per provider, no addresses
+python -X utf8 -B -m route_provider_client capacity   # per provider, no addresses
 ```
 
-The SDK is `VPNHubClient` in `request_gateway/route_provider/vpn_hub/client.py`.
+The SDK is `VPNHubClient` of the package `route_provider_client`.
 
 ### The solver's entry (port 18886)
 
@@ -288,15 +279,11 @@ changes IP. Without a ready tunnel: `503 external_bridge_unavailable`. Details:
 ## Configuration
 
 Settings come from `.env` (copy [.env.example](.env.example); it lists every variable
-`compose.yaml` reads, with its default) and from private files in `config/` (see
-[config/README.md](config/README.md)). Neither goes into Git or into an image.
+`compose.yaml` reads, with its default). It goes neither into Git nor into an image.
 
-- **Ports.** `BIND_IP` (keep `127.0.0.1`), `HUB_PROXY_PORT`, `HUB_API_PORT`,
-  `GATEWAY_PORT`, `PINGGY_API_PORT`.
-- **Providers.** Counts, regions and CPU and memory limits per provider container
-  (`PSIPHON_COUNT`, `OPERA_REGIONS`, `HIDE_ME_COUNTRIES`, `TOR_CIRCUITS`, `<PROVIDER>_CPUS`,
-  `<PROVIDER>_MEMORY`, ...). Proton needs WireGuard configs in `config/wireproxy/`, WARP a
-  `usque` registration in `config/warp/`.
+- **Ports.** `BIND_IP` (keep `127.0.0.1`), `GATEWAY_PORT`, `PINGGY_API_PORT`.
+- **The route provider.** `ROUTES_NETWORK` (the Docker network of its stack, default
+  `route-provider`), and its addresses in it, `VPN_HUB_URL` and `VPN_HUB_PROXY_PORT`.
 - **CAPTCHA solving.** `CAPTCHAAI_API_KEY`, `CAPSOLVER_API_KEY`, `CAPZY_API_KEY`,
   `THE_IMPULSE_API_KEY`, and `PINGGY_TOKEN` for the solver's entry. Instead of a value,
   `<NAME>_FILE` may name a secret file mounted into the container (a Docker secret). Leave
@@ -314,6 +301,7 @@ Python 3.11:
 
 ```bash
 python -m pip install -r ci/requirements-test.txt
+python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-provider.txt
 python -X utf8 -B request_gateway/check.py --quick   # guards, in seconds
 python -X utf8 -B request_gateway/check.py --fast    # guards and the unit tests
 python -X utf8 -B request_gateway/check.py           # guards and the whole test suite

@@ -7,13 +7,11 @@ image, so a deploy or rollback starts what was recorded, not what a tag points a
 """
 import json
 
-# One container per VPN provider. They and tor send their routes to routes.
-PROVIDERS = ('opera', 'psiphon', 'hide-me', 'proton', 'warp')
-# The solver's entry has its own container: it keeps its tunnel through deploys
-# of routes and gateway.
-SERVICES = (*PROVIDERS, 'routes', 'pinggy', 'gateway', 'tor')
+# The solver's entry has its own container: it keeps its tunnel through deploys of the
+# gateway. The route provider is a stack of its own, in its own repository (D-157).
+SERVICES = ('pinggy', 'gateway')
 # Each image is named after its service, under the registry prefix ``IMAGE_REGISTRY``
-# (``ghcr.io/<owner>/request-gateway`` by default): ``.../routes``, ``.../gateway``.
+# (``ghcr.io/<owner>/request-gateway`` by default): ``.../pinggy``, ``.../gateway``.
 SERVICE_REPOS = {service: service for service in SERVICES}
 # Caddy in front of the gateway: the one host port, forwarding to every running
 # gateway container. Pinned by digest in compose.yaml, not tracked as a release image.

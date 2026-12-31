@@ -69,10 +69,11 @@ over them.
   `request_gateway/session_manager/telemetry.py`) count fetches, sessions by state and why they
   ended, challenges, and solves with their time and, from `REQUEST_GATEWAY_SOLVE_PRICES`, cost.
 
+- **2026-12-31** (ADR-0157): the route provider sends its telemetry from its own repository, under
+  the same service name.
+
 ## Verification
 
-- `tests/unit/route_provider/vpn_hub/test_telemetry.py` — `HubTelemetryTests` (the metrics),
-  `ComposeTelemetryTests` (the route provider runs under `opentelemetry-instrument` as `vpn-hub`)
 - `tests/unit/shared/test_shared.py` — `JSONLogTests` (events reach `logging`), `HTTPJSONSpanTests`
   (a call between the services is a span that carries the trace on)
 - `tests/unit/test_telemetry.py` — `GatewayTelemetryTests` (the gateway's metrics),

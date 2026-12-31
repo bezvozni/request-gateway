@@ -3,3 +3,4 @@
 # Kept byte for byte: its sha256 is the base image digest the Dockerfiles pin.
 docker/python-base.index.json -text
 *.gz binary
+*.whl binary

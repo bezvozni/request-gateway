@@ -4,17 +4,14 @@
     python -X utf8 -B request_gateway/check.py --fast   # guards + unit tests
     python -X utf8 -B request_gateway/check.py --quick  # guards only (seconds)
 
-Guards catch the mistakes that broke or would break the live route provider
-before: a broken stack config (docker/routes-stack.json) or one that asks it to
-run a provider's process, a renamed proxy realm, a rotating provider pinned to
-its first exit, a solver grant without the resource's own domains, and secrets
+Guards catch the mistakes that broke or would break the live gateway before: a
+renamed proxy realm, a solver grant without the resource's own domains, and secrets
 written into tracked files. The conventions guard checks what CONTRIBUTING.md
 asks of every file (``conventions.py``). The tests live in ``tests/``:
 ``--fast`` runs ``tests/unit``, the default all of ``tests/``. Exit code 0 means
 accepted.
 """
 import argparse
-import json
 import os
 from pathlib import Path
 import re
@@ -23,10 +20,7 @@ import sys
 
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parent
-PROVIDERS = PACKAGE / 'route_provider' / 'providers'
 TESTS = ROOT / 'tests'
-# The route provider's config in the stack: the image runs it as stack-config.json.
-STACK = ROOT / 'docker' / 'routes-stack.json'
 KEY = re.compile(r'CAP-[0-9A-Fa-f]{32}')
 SECRET_SUFFIXES = ('.py', '.json', '.md', '.ps1', '.yml', '.yaml')
 # A literal proxy URL with a password; f-string templates ({grant.password}) are code, not secrets.
@@ -61,33 +55,6 @@ def secret_problems(root, files):
 
 def guards():
     problems = []
-    try:
-        config = json.loads(STACK.read_text(encoding='utf-8'))
-        if not isinstance(config, dict) or not isinstance(config.get('providers', []), list):
-            raise ValueError('not an object with a providers list')
-        # The route provider runs no process: providers keep their clients and
-        # find their routes in their own containers, and send the routes.
-        if ({'maintenance', 'provider_files'} & set(config)
-                or any(isinstance(item, dict) and 'command' in item for item in config.get('providers', []))):
-            problems.append('docker/routes-stack.json: the route provider runs no provider process and keeps no '
-                            'inventory; providers send their routes from their own containers')
-    except (OSError, ValueError) as error:
-        problems.append(f'docker/routes-stack.json does not parse: {error}')
-        config = {}
-    try:
-        services = config.get('services', {})
-        for marker in PROVIDERS.glob('*/provider.json'):
-            behavior = json.loads(marker.read_text(encoding='utf-8')).get('exit_ip_behavior')
-            service = marker.parent.name
-            if behavior not in ('rotates_on_reconnect', 'fixed_per_route', 'unverified'):
-                problems.append(f'{marker.relative_to(ROOT)}: exit_ip_behavior must be rotates_on_reconnect, '
-                                'fixed_per_route or unverified (D-122)')
-            elif behavior == 'rotates_on_reconnect' and services.get(service, {}).get('pin_discovery_exit', True):
-                problems.append(f'docker/routes-stack.json: {service} rotates its exit IP but '
-                                'pin_discovery_exit is not false; the route provider would reject its '
-                                'working routes (D-122)')
-    except (OSError, ValueError) as error:
-        problems.append(f'provider exit_ip_behavior markers unreadable: {error}')
     proxy = (PACKAGE / 'shared' / 'http_proxy.py').read_text(encoding='utf-8')
     if 'realm="VPN Hub"' not in proxy:
         problems.append('shared/http_proxy.py: proxy realm "VPN Hub" changed; '

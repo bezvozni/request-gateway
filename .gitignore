@@ -8,13 +8,8 @@ __pycache__/
 **/pool_instances.json
 **/direct_instances.json
 **/direct_endpoints.json
-config/*
-!config/README.md
-# Examples of the private configs: the real files stay out of Git.
-!config/*.example.json
-!config/wireproxy/
-config/wireproxy/*
-!config/wireproxy/*.conf.example
+# The route provider's private configs, in a checkout from before it had its own repository.
+config/
 .deploy-state.json
 .deploy-override.yaml
 .env

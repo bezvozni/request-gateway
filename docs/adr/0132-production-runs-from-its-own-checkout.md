@@ -64,16 +64,15 @@ changed, checked out the tag, started the tasks and checked their health.
 - **2026-12-31** (#48): a partial deploy stays inside its selection, with `--force` and in the
   automatic rollback too. Compose starts nothing beside the selected services, removes no
   container it does not know, and the rollback puts back only what was in fact replaced.
+- **2026-12-31** (ADR-0157): `config/` and `CONFIG_DIR` go with the route provider. A deploy
+  that names its services, even all of them, removes no other container of the project.
 
 ## Verification
 
 - `tests/integration/deployment/test_deploy.py` — `DeployCliTests` (the stack root is the folder
   of `deploy.py`; the command runs by its absolute path from another folder; without an env
-  file nothing starts), `PrivateFolderTests` (the private folder's env file, `CONFIG_DIR`,
+  file nothing starts), `PrivateFolderTests` (the private folder's env file,
   record and override), `DeployManagerTests` (digests, drift, automatic rollback) and
   `PartialDeployTests` (only the selected services move)
 - `tests/container/deploy_smoke.py` — the same on the real `compose.yaml` with stub images; CI
   runs it in the `docker` job
-- Not covered by a test: a real Compose run with the private folder's env file and the
-  `CONFIG_DIR` mount. It was checked by hand on 2026-12-10 with `docker compose config` and
-  with a production deploy.

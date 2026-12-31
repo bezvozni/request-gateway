@@ -168,7 +168,7 @@ Clients never pick a solver: CAPTCHA is the session manager's business.
 ### First check of a new route (D-142)
 
 - `SessionService.first_checks_due()` names `(site, route)` pairs for routes the stream had never
-  listed with that exit IP, once per site the route serves (`route_provider.sources.serves`; a Tor
+  listed with that exit IP, once per site the route serves (`route_provider_client.serves`; a Tor
   route serves Google only). What the provider lists before it first says it is ready is known,
   not new. A route not listed for `SEEN_SECONDS` (24 h) is forgotten.
 - `Gateway.check_new_routes()` starts the checks every second; `Gateway.first_check()` waits for

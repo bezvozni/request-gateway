@@ -2,7 +2,7 @@
 from importlib import import_module
 
 _EXPORTS = {
-    'VPNHubClient': ('.route_provider.vpn_hub.client', 'VPNHubClient'),
+    'VPNHubClient': ('route_provider_client', 'VPNHubClient'),
     'ManagedSession': ('.human_emulator.session', 'ManagedSession'),
     'ResourceSession': ('.session_manager.resource_session', 'ResourceSession'),
     'ResourceSessionError': ('.session_manager.resource_session', 'ResourceSessionError'),

@@ -7,7 +7,7 @@ stack's root, the folder that holds ``deploy.py`` (D-132).
 The stack's private files are ``.env``, ``config/`` and the deploy's record. They lie
 in the private folder: the root itself by default, or a folder outside the checkout
 (``deploy.py --private-dir``). For an outside folder, Compose gets that ``.env``
-(``--env-file``) and ``CONFIG_DIR``, which ``compose.yaml`` mounts as ``/config``.
+(``--env-file``).
 Only the non-secret settings of ``.env`` are read here.
 """
 import datetime
@@ -126,7 +126,6 @@ class DeploySystem:
         cmd = ['docker', 'compose', '-p', self.project]
         if self.outside:
             cmd.extend(['--env-file', str(self.env_file)])
-            env = {'CONFIG_DIR': (self.private_dir / 'config').as_posix(), **(env or {})}
         cmd.extend(['-f', str(self.compose_file)])
         if override_file is not None:
             cmd.extend(['-f', str(override_file)])

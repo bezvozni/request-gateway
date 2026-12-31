@@ -41,9 +41,10 @@ Tor with a solver behind it: the sites block Tor's exits outright, so there is n
   Freelancehunt and Upwork.
 - **2026-12-07** (ADR-0153): the route provider chooses the source. Only Google destinations go
   to Tor first; every other destination gets a VPN route.
+- **2026-12-31** (ADR-0157): the route provider moves to its own repository, which keeps a copy of
+  this record and the tests of its side. Named below is what this repository guards.
 
 ## Verification
 
-- `tests/integration/route_provider/test_sources.py` — `ChoiceTests` and
-  `RouteProviderTests.test_a_vpn_request_never_gets_a_tor_route`: only Google destinations go to
-  Tor
+- `tests/integration/session_manager/test_route_follow.py` —
+  `FirstChecksDueTests.test_a_tor_route_is_due_only_where_tor_serves`

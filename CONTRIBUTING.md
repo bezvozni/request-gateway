@@ -11,7 +11,13 @@ test dependencies are pinned, the same ones CI installs:
 
 ```bash
 python -m pip install -r ci/requirements-test.txt
+python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-provider.txt
 ```
+
+The second line installs the route provider's client from `vendor/`, checked by its sha256.
+The gateway run from source needs it too. A new version of the client is a new wheel in
+`vendor/` and its hash in `ci/requirements-provider.txt`, never an edit here: the code belongs to
+the provider's repository.
 
 Run everything with `python -X utf8 -B`: UTF-8 everywhere, and no `.pyc` files in the
 tree.
@@ -25,8 +31,8 @@ python -X utf8 -B request_gateway/check.py           # guards and the whole suit
 ```
 
 A change is accepted only with exit code 0. There are two kinds of guards:
-- **Configuration guards** catch what once broke the live route provider: the stack
-  config, the proxy realm, the solver's domains, keys and passwords in files.
+- **Configuration guards** catch what once broke the live gateway: the proxy realm, the
+  solver's domains, keys and passwords in files.
 - **The conventions guard** ([`request_gateway/conventions.py`](request_gateway/conventions.py))
   checks the rules below that a machine can check. Its tests in
   [`tests/integration/test_check.py`](tests/integration/test_check.py) hold one break of
@@ -35,7 +41,7 @@ A change is accepted only with exit code 0. There are two kinds of guards:
 New code comes with a test that fails without it. One module's tests:
 
 ```bash
-python -X utf8 -B -m unittest tests.integration.route_provider.vpn_hub.test_hub
+python -X utf8 -B -m unittest tests.integration.test_route_contract
 ```
 
 ## Conventions
@@ -57,10 +63,10 @@ These are the ones most of the code already follows. Rules marked *checked* fail
    a heavy dependency or for a platform module.
 5. **Layers** (*checked*, `ALLOWED` in `conventions.py`):
    - the gateway imports the session manager;
-   - the session manager imports the route provider, the human emulator and the
-     checkers;
-   - the route provider, the human emulator and the checkers import none of the
-     layers above them. The route provider knows no sites;
+   - the session manager imports the human emulator and the checkers;
+   - the human emulator and the checkers import none of the layers above them;
+   - routes come through the package `route_provider_client`; nothing imports the provider's
+     server, `route_provider`;
    - every layer may import `shared`, which imports none of them and knows no site,
      route or solver.
 
@@ -139,9 +145,9 @@ These are the ones most of the code already follows. Rules marked *checked* fail
   record's `## Amendments`, which only grows: earlier text and entries are never rewritten.
   A reversed or replaced decision gets a new record, and the old one becomes superseded. A
   record describes a change in words, not by an issue number.
-- Private files never enter Git: `.env`, `config/*.json`, `config/wireproxy/*.conf`,
-  `config/warp/*`, `**/state/`, `.deploy-state.json`. Only their examples are tracked,
-  `.env.example` and the `*.example*` files in `config/`, and they hold no real values.
+- Private files never enter Git: `.env`, `config/` (the route provider's, in an older
+  checkout), `**/state/`, `.deploy-state.json`. Only `.env.example` is tracked, and it holds no
+  real values.
 
 ## License
 

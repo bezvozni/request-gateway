@@ -51,13 +51,15 @@ providers.
   provider's client: a live but unhealthy client's routes are simply not handed out until they
   pass their checks.
 
+## Amendments
+
+- **2026-12-31** (ADR-0157): the route provider moves to its own repository, which keeps a copy of
+  this record and the tests of its side. Named below is what this repository guards.
+
 ## Verification
 
-- `tests/integration/route_provider/vpn_hub/test_provider_push.py` — `ProviderPushTests`
-- `tests/integration/route_provider/vpn_hub/test_route_stream.py` — `RouteStreamTests`,
-  `HubStreamTests`
-- `tests/integration/session_manager/test_route_follow.py` — `RouteFollowerTests`,
-  `FollowingServiceTests` (the session manager follows the stream)
-- `tests/integration/route_provider/test_boundary.py` — `BoundaryTests`
+- `tests/integration/session_manager/test_route_follow.py` — `FollowingServiceTests` (the session
+  manager follows the stream)
+- `tests/integration/test_route_contract.py` — the stream's loss and return, over HTTP
 - `tests/integration/pinggy/test_entry.py` — `EntryTests`
 - `request_gateway/conventions.py` — the layer rule, run by `check.py --quick`

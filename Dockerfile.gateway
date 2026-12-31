@@ -1,5 +1,5 @@
-# Request gateway (127.0.0.1:18890 on the host) next to VPN Hub on the Windows host.
-# Same pinned base as the route image (docker/python-base.index.json).
+# Request gateway (127.0.0.1:18890 on the host). Its routes come from the route provider,
+# a stack of its own. The base image is pinned (docker/python-base.index.json).
 FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
@@ -7,8 +7,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     REQUEST_GATEWAY_STATE_DIR=/app/request_gateway/session_manager/state \
     VPN_HUB_URL=http://host.docker.internal:18889
 WORKDIR /app
-COPY ci/requirements-routes.txt ci/requirements-gateway.txt ci/requirements-telemetry.txt /tmp/
+COPY ci/requirements-routes.txt ci/requirements-gateway.txt ci/requirements-telemetry.txt ci/requirements-provider.txt /tmp/
+COPY vendor/ /tmp/vendor/
 RUN python -m pip install --no-cache-dir -r /tmp/requirements-gateway.txt -r /tmp/requirements-telemetry.txt \
+    && python -m pip install --no-cache-dir --no-index --no-deps --find-links /tmp/vendor -r /tmp/requirements-provider.txt \
+    && rm -rf /tmp/vendor \
     && useradd --system --uid 10001 --create-home gateway
 COPY --chown=root:root request_gateway/ request_gateway/
 RUN mkdir -p /app/request_gateway/session_manager/state \

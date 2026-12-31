@@ -40,8 +40,12 @@ None recorded.
   different IPs.
 - **2026-12-08** (ADR-0155): the route provider runs no provider's client, so the pacing of their
   restarts left it; each provider's container restarts its own clients.
+- **2026-12-31** (ADR-0157): the route provider moves to its own repository, which keeps a copy of
+  this record and the tests of its side. Named below is what this repository guards.
 
 ## Verification
 
-- `tests/unit/route_provider/vpn_hub/test_exclude.py` — `ExcludeTests`
-- `tests/integration/route_provider/test_sources.py` — an excluded Tor exit is passed over
+- `tests/integration/test_route_contract.py` — `GatewayOnTheContractTests` (what a client excludes is not given; the
+  refusal is the provider's)
+- `tests/integration/session_manager/test_sessions.py` — `RouteTests` (what the session manager
+  excludes)
