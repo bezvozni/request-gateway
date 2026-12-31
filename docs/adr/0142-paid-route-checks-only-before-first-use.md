@@ -35,6 +35,14 @@ a solver. The question was how often to spend it.
 - **Pros:** money is spent only on sessions that are then used, or on a route's first check.
 - **Costs:** a route that goes bad for a site later is found by a client's session, not by a check.
 
+## Amendments
+
+- **2026-12-31** (#43): the first check is made only on sites clients ask for pages, now or
+  within the last 15 seconds. Before, every new route was opened on every site it serves, also on
+  sites whose collectors were stopped: the pool closed those sessions unused, and their solves
+  were paid for nothing. A route not checked this way is checked by the opening of the first
+  session it is issued for.
+
 ## Verification
 
 - `tests/integration/test_gateway.py` — `FirstCheckTests`

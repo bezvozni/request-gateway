@@ -18,7 +18,8 @@ A new route is checked on every site it serves before the site's sessions get it
 (D-142): ``check_new_routes`` opens a pool session on it per site, at most
 ``FIRST_CHECK_WORKERS`` at a time and in the site's spacing. A request waiting for
 the site takes that session; nobody needs it, it goes after ``IDLE_SECONDS`` like
-any other. A draining gateway starts no first check.
+any other. So a site nobody asks for pages gets no first check: its session, and the
+solve paid for it, would be thrown away. A draining gateway starts no first check.
 
 A 429 is the gateway's own business, the same for any site: the request
 goes on from another IP within its attempts and wait. When none can serve, the
@@ -129,6 +130,8 @@ class Gateway:
         self.first_checks = {}     # (site, route id) -> task
         self.first_check_turns = asyncio.Semaphore(FIRST_CHECK_WORKERS)
         self.first_checked = {}    # site -> {'opened': n, 'failed': n, 'skipped': n}
+        self.asking = {}           # site -> its page requests in progress
+        self.asked = {}            # site -> when its last page request ended
         self.draining = False
 
     # --- which site ------------------------------------------------------------------
@@ -137,6 +140,11 @@ class Gateway:
             if within(url, site.domains):
                 return site
         raise FetchFailed('unknown_site', status=400, retryable=False)
+
+    def in_use(self, site):
+        """Whether a client asks the site for pages now, or did within ``IDLE_SECONDS``."""
+        return (site.name in self.asking
+                or self.asked.get(site.name, -math.inf) + IDLE_SECONDS > self.wall_clock())
 
     # --- a new route's first check ---------------------------------------------
     def check_new_routes(self):
@@ -157,7 +165,8 @@ class Gateway:
         Its turn among ``FIRST_CHECK_WORKERS``, then the site's spacing: the check page is
         a request from the route's IP like any other. The session it opens is the pool's.
         A failure the route is to blame for keeps the route out of the site (the session
-        service's rule). Returns the session id, or the failure's code."""
+        service's rule). A site not in use is not opened: its next session checks its
+        route itself. Returns the session id, or the failure's code."""
         try:
             async with self.first_check_turns:
                 if self.draining:
@@ -165,6 +174,9 @@ class Gateway:
                 ip = route.get('exit_ip') or route['id']
                 host = urlsplit(site.check_url).hostname
                 while True:
+                    if not self.in_use(site):
+                        self._count_first_check(site, 'skipped')
+                        return 'site_not_in_use'
                     now = self.wall_clock()
                     at = self.pacer.slot_at(site, ip, host)
                     if at <= now:
@@ -287,8 +299,16 @@ class Gateway:
         """``headers``: the client's extra request headers (see ``request_headers``).
 
         A request with a ``key`` is its holder's beat: the key lives while they come."""
-        with self.pool.key_request(key), self.telemetry.request(self._site_name(url)):
-            return await self._fetch(url, key=key, headers=headers)
+        name = self._site_name(url)
+        self.asking[name] = self.asking.get(name, 0) + 1
+        try:
+            with self.pool.key_request(key), self.telemetry.request(name):
+                return await self._fetch(url, key=key, headers=headers)
+        finally:
+            self.asking[name] -= 1
+            if not self.asking[name]:
+                del self.asking[name]
+            self.asked[name] = self.wall_clock()
 
     async def _fetch(self, url, *, key=None, headers=None):
         extra = request_headers(headers)

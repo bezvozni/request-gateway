@@ -177,7 +177,9 @@ settings are per site (`Pacing` in `session_manager/sites.py`):
 
 A route the gateway has not seen before (a new id, or a known id with a new exit IP) is
 checked on every site it serves before a collector gets it: the gateway opens a pool
-session on it, which visits the site's check page. A route that fails is kept from that
+session on it, which visits the site's check page. A site no client has asked for pages in
+the last 15 seconds is not checked: a check may pay for a CAPTCHA, and its session would go
+unused. A route that fails is kept from that
 site's new sessions for 30 minutes. Two checks run at a time, each within the site's
 pacing. A route that was missing for more than a day is new again when it returns.
 
