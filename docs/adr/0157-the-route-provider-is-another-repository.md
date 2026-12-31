@@ -22,8 +22,8 @@ server.
   follower of the stream, the source rules, and the four functions the solver's entry needs to
   relay a connection and check its destination.
 - **The client is a wheel in `vendor/`, pinned by sha256** in `ci/requirements-provider.txt`. The
-  images, CI and a run from source install that one file. The provider's repository is private,
-  and this one must build without access to it.
+  images, CI and a run from source install that one file. This repository
+  must build without access to the provider's.
 - **The solver's entry keeps its own check of a destination**, against its grant's domains, before
   it connects. Only the function comes from the package.
 - **The two stacks meet on a Docker network** the provider's stack creates (`ROUTES_NETWORK`).
@@ -35,7 +35,7 @@ server.
 - The provider stays a module here and gets a release of its own: the images would part, but
   CI, tags and rules would not, and an import into the server would stay one line away.
 - A copy of the network helpers here: two owners of an address check.
-- The client from a package index or a Git address: a build here would need access to a private
+- The client from a package index or a Git address: a build here would need access to another
   repository.
 
 ## Consequences

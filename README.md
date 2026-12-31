@@ -14,7 +14,7 @@ collector -> request gateway -> session manager -> route provider (another repos
 ```
 
 The routes come from the **route provider**, a service with its own repository
-(`bezvozni/route-provider`, private for now), releases and Compose stack. The gateway needs one
+([route-provider](https://github.com/bezvozni/route-provider)), releases and Compose stack. The gateway needs one
 running; without it, it starts and answers `503`. This repository holds the provider's client
 only, as a pinned package (`vendor/`).
 
