@@ -170,8 +170,13 @@ What `deploy.py` guarantees:
 - It shows drift between that record and the running containers before it changes
   anything.
 - It starts `routes` first, then the providers, `tor`, `pinggy` and `gateway`.
-- If the health checks fail after a deploy, it rolls back to the previous images by
-  itself.
+- If a deploy fails, it rolls back by itself: the services it replaced go back to their
+  previous images, a service it had not reached yet stays as it was.
+- `deploy --only <services>` touches those services and no others, with `--force` and in
+  the automatic rollback too. It starts no dependency, no stopped neighbour and no
+  `edge` (unless `gateway` is selected), and it leaves containers that `compose.yaml` does
+  not name; only a full deploy or `rollback` removes those. Its health checks cover what
+  it selected and whichever of `routes` and `gateway` ran before it.
 
 ### How each service is replaced
 

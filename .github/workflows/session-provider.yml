@@ -86,6 +86,9 @@ jobs:
           docker exec "$pinggy" python -c "$status"
           docker rm -f "$pinggy"
 
+          # What a deploy does to the containers of compose.yaml itself, on stub images.
+          python3 tests/container/deploy_smoke.py
+
   publish:
     needs: [windows, docker]
     # Images come only from main and release tags: a pull request (refs/pull/...) or a

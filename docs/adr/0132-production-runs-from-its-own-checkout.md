@@ -61,13 +61,19 @@ changed, checked out the tag, started the tasks and checked their health.
   `rollback` refuse a checkout without it unless told to run on the defaults. A deploy run
   from the wrong folder, or with the option forgotten, changes nothing instead of starting
   the services without keys.
+- **2026-12-31** (#48): a partial deploy stays inside its selection, with `--force` and in the
+  automatic rollback too. Compose starts nothing beside the selected services, removes no
+  container it does not know, and the rollback puts back only what was in fact replaced.
 
 ## Verification
 
 - `tests/integration/deployment/test_deploy.py` — `DeployCliTests` (the stack root is the folder
   of `deploy.py`; the command runs by its absolute path from another folder; without an env
   file nothing starts), `PrivateFolderTests` (the private folder's env file, `CONFIG_DIR`,
-  record and override) and `DeployManagerTests` (digests, drift, automatic rollback)
+  record and override), `DeployManagerTests` (digests, drift, automatic rollback) and
+  `PartialDeployTests` (only the selected services move)
+- `tests/container/deploy_smoke.py` — the same on the real `compose.yaml` with stub images; CI
+  runs it in the `docker` job
 - Not covered by a test: a real Compose run with the private folder's env file and the
   `CONFIG_DIR` mount. It was checked by hand on 2026-12-10 with `docker compose config` and
   with a production deploy.
