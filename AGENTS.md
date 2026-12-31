@@ -101,7 +101,8 @@
 <!-- /carousel-core-rules -->
 
 This file is for any agent and any harness (Claude, Codex, Antigravity, Qwen and others)
-that changes the code of the request gateway or anything under it. Where this file and
+that changes the code of the request gateway or anything under it. The route provider is
+another repository, `bezvozni/route-provider` (D-157): its server is changed only there. Where this file and
 the code disagree, trust the code and say so in your report.
 
 ## Where the truth is
@@ -131,11 +132,9 @@ the code disagree, trust the code and say so in your report.
   request, and link the test, commit or pull request and the applicable `D-NNN`. Say
   which it is: local verification, a deployment, or behaviour observed in production.
 - After a merge into `main`, GitHub Actions builds and publishes one image per service to
-  the repository's own packages, `ghcr.io/<owner>/<repository>/<service>`: `gateway`,
-  `routes`, `tor`, `pinggy` and one per VPN provider, `{opera,psiphon,hide-me,proton,warp}`
-  (tags `latest` and `sha-<commit>`; a `gw-*` or `v*` tag also publishes that tag).
-- Private local files (`.env`, `config/*.json`, `config/wireproxy/*`, `config/warp/*`,
-  `.deploy-state.json`, `**/state/`, `*.dpapi`, binaries) never go into Git or into a
+  the repository's own packages, `ghcr.io/<owner>/<repository>/<service>`: `gateway` and
+  `pinggy` (tags `latest` and `sha-<commit>`; a `gw-*` or `v*` tag also publishes that tag).
+- Private local files (`.env`, `config/`, `.deploy-state.json`, `**/state/`, `*.dpapi`, binaries) never go into Git or into a
   Docker image.
 
 ## Architecture
@@ -161,27 +160,28 @@ are in [README.md](README.md) and [DEPLOY.md](DEPLOY.md).
 
 ```
 .                               repository root (Docker, CI, configuration, documentation)
-├── compose.yaml, Dockerfile, Dockerfile.gateway, .dockerignore, .env.example
+├── compose.yaml, Dockerfile.gateway, .dockerignore, .env.example
 ├── README.md, DEPLOY.md, AGENTS.md, CONTRIBUTING.md, LICENSE
 ├── .github/                    CI workflows and the carousel rules check
 ├── docs/adr/                   decision records (ADR): D-NNN in the code is 0NNN-*.md here
-├── ci/                         requirements, bench_routes.py (Hub cycle benchmark)
-├── docker/                     routes*.json (the Hub's settings in Docker), edge/Caddyfile, python-base.index.json
-├── config/                     private local configs (gitignored; Git holds README.md and *.example files)
+├── ci/                         requirements; requirements-provider.txt pins the route provider's client
+├── vendor/                     that client, one wheel: never edited here (CONTRIBUTING.md, Setup)
+├── docker/                     edge/Caddyfile, python-base.index.json
 ├── deploy.py, deployment/      deploy: deploy.py is the command line (DEPLOY.md), deployment/ has images, system, manager
 ├── tests/                      the tests: unit/, integration/, container/ (smoke scripts for the images), support/, fixtures/
 └── request_gateway/            the gateway's Python package
     ├── server.py, gateway.py, pool.py, pacing.py, errors.py, telemetry.py, client.py, check.py, conventions.py (conventions check)
     ├── session_manager/        session manager: service.py (route_choice.py, solver_rotation.py, route_watch.py, errors.py, telemetry.py), policy.py, sites.py, handle.py, resource_*.py, resources/
-    ├── route_provider/         route provider: __main__.py (entry), sources.py (choice of source), network.py, providers/, vpn_hub/, tor/
+    ├── pinggy/                 the solver's entry from the internet
     ├── human_emulator/         the solver
     ├── checkers/               checks: throughput; classifiers of a site's answer: challenges
     └── shared/                 helpers shared by every layer: proxy request, JSON over HTTP, env, JSON log lines, files, domains
 ```
 
-Dependencies: gateway → session manager → {`route_provider`, `human_emulator`,
-`checkers`}. Every layer may import `shared`; `shared` imports no layer.
-`route_provider`, `checkers` and `human_emulator` do not import the session manager: the
+Dependencies: gateway → session manager → {`human_emulator`, `checkers`}. Every layer may
+import `shared`; `shared` imports no layer. Routes come through the installed package
+`route_provider_client`; nothing imports the provider's server, `route_provider`.
+`checkers` and `human_emulator` do not import the session manager: the
 sites reach the solver through `session_manager/solving.py`, and the `pinggy` grants
 client is the gateway's. `check.py` enforces the rule (`ALLOWED` in
 `conventions.py`); no known break is left (`KNOWN_LAYER_IMPORTS` is empty).
@@ -190,8 +190,8 @@ client is the gateway's. `check.py` enforces the rule (`ALLOWED` in
 |---|---|---|
 | Request gateway | `request_gateway/`: `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `errors.py`, `telemetry.py`, `client.py` | The HTTP API. `GET /v1/fetch?url=`: give a URL, get the page (`gateway.py`). The pool decides which session serves a request (`pool.py`); pacing decides when a request may go, with pauses per site and IP (`pacing.py`). A one-file SDK. The contract is in `README.md` |
 | Session manager | `request_gateway/session_manager/` | **A session** is a route plus cookies and a User-Agent: open a site on a route, recognise and solve a CAPTCHA, replace a session (`service.py`; route choice `route_choice.py`, solver choice `solver_rotation.py`, watching routes and the first checks of new ones `route_watch.py`; rules `policy.py`, sites `sites.py`, the solver on the sites `solving.py`). The loop "check the page → solve → check again" (`resource_session.py`, `resource_http.py`); per-site rules in `resources/<upwork\|fiverr>/`. Journal: `session_manager/README.md` |
-| Checkers | `request_gateway/checkers/` | What a route can do for a site: `throughput` (what real requests did). The classifiers the session manager reads a site's answer with, after the site's rules from `session_manager/resources`: a protection's challenge or block, not the page's content. `challenges`: `classify_page` (CAPTCHA and browser-challenge marks on a page), `page_challenge` (Freelancehunt's page), `ChallengeHTML` and `google_gate` (Google's gates). They hold no routes or sessions. The Hub measures a route's IP, latency and speed itself (`vpn_hub/speed.py`) |
-| Route provider | `request_gateway/route_provider/` | **Routes**: checked exit IPs, handed out in turn. Each round starts with the routes of the services whose routes live shortest, each group from the lowest latency; nobody leases a route. The modules `vpn_hub/` and `tor/` talk only through the interface; do not build Tor into the Hub (D-124). Knows nothing about sites or CAPTCHAs |
+| Checkers | `request_gateway/checkers/` | What a route can do for a site: `throughput` (what real requests did). The classifiers the session manager reads a site's answer with, after the site's rules from `session_manager/resources`: a protection's challenge or block, not the page's content. `challenges`: `classify_page` (CAPTCHA and browser-challenge marks on a page), `page_challenge` (Freelancehunt's page), `ChallengeHTML` and `google_gate` (Google's gates). They hold no routes or sessions. The route provider measures a route's IP, latency and speed itself |
+| Route provider | its own repository; here `route_provider_client` | **Routes**: checked exit IPs, handed out in turn; nobody leases a route. Knows nothing about sites or CAPTCHAs. What the gateway relies on is the provider's `CONTRACT.md`; `tests/support/routes.py` is a stub that keeps it |
 | Solver's entry | `request_gateway/pinggy/` | The Pinggy Pro tunnel and the entry for the CAPTCHA solver's browser: lets in only by a grant for one route and one solve. Its own container. Takes the routes from the route provider and, by its stream, ends the grants of routes that went away or changed IP |
 | human_emulator (solver) | `request_gateway/human_emulator/` | Paid CAPTCHA services: CaptchaAI, CapSolver, Capzy, The Impulse. How to add a service: `request_gateway/human_emulator/AGENTS.md` |
 | Shared helpers | `request_gateway/shared/` | One copy of what used to repeat across the layers: parsing a request to an HTTP proxy and refusing it with the realm (`http_proxy`), JSON over HTTP to our own APIs (`http_json`), `Retry-After` (`http_retry`), reading env and ports (`env`), JSON log lines (`jsonlog`), atomic write and file lock (`files`), domains (`domains`), a wait that cancellation does not raise into, and SIGTERM (`aio`). Knows no sites, routes or solvers. Every image copies the whole folder |
@@ -208,48 +208,12 @@ it, if clients ask for that site now (D-142). The route provider does not check 
 
 - `request_gateway/` — the gateway's Python package. Run it locally:
   `python -X utf8 -B -m request_gateway.server`.
-- `request_gateway/route_provider/vpn_hub/` — VPN Hub. HTTP proxy `127.0.0.1:18888` and API
-  `127.0.0.1:18889`.
-  - `server.py` — the core: `VPNHub` is assembled from the parts below, holds their
-    shared state and runs them (`run`); the entry point is `main`. The Hub never starts or
-    restarts provider processes. It and its parts are the most dangerous files.
-  - `routes.py` — accepting the providers' routes, the list `routes()` and handing out
-    with `next_route()` in turn (short-lived services first, then from the lowest
-    latency); `health.py` — route checks; `check_store.py` — `state/checks.json`;
-    `proxy.py` — the proxy; `api.py` — the API.
-  - `service_policy.py` — the `pin_discovery_exit` setting of services, from `services` in
-    `docker/routes-stack.json`.
-  - `client.py` — the Hub API client (`VPNHubClient.next/routes/route/watch`) and CLI.
-  - `route_stream.py` — the route list as a stream (`GET /v1/routes/watch`, Server-Sent
-    Events): a snapshot, then changes.
-  - `follow.py` — a client-side copy of the list kept by the stream (`RouteFollower`): the
-    session manager and the solver's entry use it.
-  - `lifetimes.py` (how long each service's routes live), `speed.py` (a route's speed
-    measurement), `storage_io.py` (writing checks off the event loop), `runtime.py` (one
-    Hub per state folder).
-  - The Hub's configuration is `docker/routes-stack.json` (`stack-config.json` in the
-    image). Any error in it drops every route.
-- `request_gateway/route_provider/network.py` — connections to upstreams,
-  `public_destination` (public addresses and a grant's domains). Shared by the Hub, the
-  providers, Tor and the solver's entry, so it sits above `vpn_hub/`.
-- `request_gateway/route_provider/providers/<name>/` — VPN providers (`opera`, `psiphon`,
-  `proton`, `warp`, `hide_me`, `windscribe`). Each one in use has its own container:
-  its folder holds a `Dockerfile` and `container.py` (what to run, which routes to give
-  the Hub); the shared `providers/supervisor.py` keeps the clients and sends their routes
-  to `routes` (`PUT /v1/providers/<name>/routes`). The provider's adapter finds new
-  exits (`providers/finding.py`; `opera/exits.py`, `psiphon/regions.py`,
-  `hide_me/locations.py`). There are no chains of one provider through another. Tor is a
-  provider like the others, with its `Dockerfile` next to its code in `tor/`; its
-  `supervisor.py` is shared with the VPNs, which is why `providers/` sits above `vpn_hub/`.
 - `request_gateway/pinggy/` — the solver's entry: `entry.py` (the service: the route
   provider's routes, the tunnel, API `18886`), `grants.py` (grants: issuing them and when
   they end), `proxy.py` (the entry: the solver browser's connection by a grant),
   `errors.py` (`EntryError`), `tunnel.py` (the Pinggy Pro tunnel and its readiness),
   `client.py` (`PinggyClient.grant/revoke/status`), `Dockerfile`. What a grant is: its
   README.
-- `request_gateway/route_provider/tor/` — Tor as an ordinary provider: a container
-  with the adapter `TorCircuits` (a stock of circuits, a route per exit), and a README
-  with the findings per site.
 - `request_gateway/human_emulator/` — the solver (`cloudflare/`, `perimeterx/`, `solvers/`,
   `tasks/`, `catalog.py`, `workflow.py`, `session.py`, `credentials.py`). It knows no
   sites: `session_manager/solving.py` passes them in. Never read or print keys.
@@ -283,16 +247,14 @@ it, if clients ask for that site now (D-142). The route provider does not check 
    listens only on `127.0.0.1` and is never exposed.
 4. Secrets (keys, grant passwords, proxy URLs with a password) never go into logs,
    reports, telemetry, tests or commits.
-5. Every service's `request_gateway/route_provider/providers/<name>/provider.json` sets
-   `exit_ip_behavior`: `rotates_on_reconnect` (now only `psiphon`), `fixed_per_route`
-   (`opera`, `proton`, `hide_me`) or `unverified` (`warp`, `windscribe`). A service with
-   `rotates_on_reconnect` needs `pin_discovery_exit: false` in `services` of
-   `docker/routes-stack.json`, or the Hub rejects its working routes (D-122). `check.py`
-   checks this.
+5. The solver's entry checks every destination itself, against its grant's domains and for a
+   public address, before it connects (`pinggy/proxy.py`). The route provider's own check does
+   not replace it.
 6. The realm `VPN Hub` in a 407 answer is part of the protocol: the `pinggy` tunnel checks
-   its entry by it. Do not rename it. One string serves both proxies:
+   its entry by it, and the route provider answers with the same one. Do not rename it:
    `shared/http_proxy.py`.
-7. The Hub knows no particular sites; sites are described in `resources/`.
+7. A change of the contract with the route provider starts in its repository. Here it is a new
+   client wheel, its hash and the stub in `tests/support/routes.py`.
 
 ## Checks (run from the repository root)
 
@@ -304,11 +266,11 @@ python -X utf8 -B request_gateway/check.py --fast
 python -X utf8 -B request_gateway/check.py
 ```
 
-Use Python 3.11; on Windows, run the same commands with the `python.exe` of a 3.11
+Use Python 3.11 with the test dependencies and the provider's client installed
+([CONTRIBUTING.md](CONTRIBUTING.md), Setup); on Windows, run the same commands with the `python.exe` of a 3.11
 install.
 
-`--quick` checks in seconds what has already broken a live Hub: the configuration
-`docker/routes-stack.json`, the proxy realm, the solver grant's domains, keys and
+`--quick` checks in seconds what has already broken a live gateway: the proxy realm, the solver grant's domains, keys and
 passwords in every file of the repository. It also checks the conventions of
 [CONTRIBUTING.md](CONTRIBUTING.md) that a machine can check (`conventions.py`).
 `--fast` adds the unit tests (`tests/unit`, seconds); with neither option it runs the
@@ -318,24 +280,20 @@ The tests alone, or one module's:
 
 ```bash
 python -X utf8 -B -m unittest discover -s tests -t . -p "test_*.py"
-python -X utf8 -B -m unittest tests.integration.route_provider.vpn_hub.test_hub
+python -X utf8 -B -m unittest tests.integration.test_route_contract
 ```
 
 The full suite takes about a minute on a desktop. While you work, run your module's
 tests; before a report and before merging a pull request, run the full suite (and get
-green CI). Under load, a few timing tests (`test_external_recovery`, `test_resilience`)
-sometimes fail: rerun the failed test on its own and report both results. New code
+green CI). Under load, a timing test (`test_external_recovery`) sometimes fails: rerun it on its own and report both results. New code
 without a new test is not accepted.
 
 ## Do not touch
 
 - Tor for Freelancehunt and Upwork: tried and rejected (D-121, confirmed by probe 3). For
-  Google Trends the route provider gives Tor (D-124); details in
-  `request_gateway/route_provider/tor/README.md`.
-- `**/state/`, `*.dpapi`, binaries `*.exe`, `.env`, `config/*.json`, `config/wireproxy/*`,
-  `config/warp/*`.
-- `docker/routes-stack.json` and the providers' `provider.json`: change them only when the
-  task requires it directly.
+  Google Trends the route provider gives Tor (D-124).
+- `**/state/`, `*.dpapi`, binaries `*.exe`, `.env`, `config/`.
+- `vendor/`: only a new release of the client, with its hash.
 - `request_gateway/autostart.ps1`, `request_gateway/launch.py` (the autostart runs it) and
   the Windows scheduled task they register: a running installation depends on them.
 - Consumers and collectors outside this repository: they change only in their own

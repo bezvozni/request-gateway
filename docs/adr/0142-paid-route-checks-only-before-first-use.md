@@ -54,4 +54,4 @@ a solver. The question was how often to spend it.
 - `tests/integration/session_manager/test_sessions.py` — `OpenOnTests`
 
 Not covered by a test: the absence of a periodic paid check. The route provider cannot run one,
-since it imports no solver (`tests/integration/route_provider/test_boundary.py`).
+since it is a service of its own that imports no solver (ADR-0157).

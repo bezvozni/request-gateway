@@ -7,9 +7,14 @@ their APIs; this file covers building, running, updating and rolling back.
 ## 1. Prepare the host (once)
 
 You need an x86-64 (amd64) host with Docker Engine 25 or later and the `docker compose`
-plugin, and Python 3.11 for `deploy.py`. Several provider images download amd64-only
-binaries, so an ARM host fails with `exec format error`; the gateway's health check uses
-`start_interval`, which needs Engine 25.
+plugin, and Python 3.11 for `deploy.py`. The gateway's health check uses `start_interval`, which
+needs Engine 25.
+
+**The route provider comes first.** The routes come from another stack,
+`bezvozni/route-provider`, deployed from its own repository (D-157). It creates the Docker network
+`ROUTES_NETWORK` (default `route-provider`), which `gateway` and `pinggy` join to reach it as
+`routes`. Without that network Compose starts nothing here and says which one it did not find.
+With the provider stopped, this stack runs and answers `503` until it is back.
 
 ```bash
 git clone https://github.com/bezvozni/request-gateway.git
@@ -17,26 +22,22 @@ cd request-gateway
 cp .env.example .env
 ```
 
-The folder that holds `deploy.py` is the stack's root: by default compose reads `.env` and
-`config/` from it. Run `deploy.py` from the checkout the stack runs from.
+The folder that holds `deploy.py` is the stack's root: by default compose reads `.env` from
+it. Run `deploy.py` from the checkout the stack runs from.
 
 **Private files outside the checkout.** A production checkout is best kept as plain code, so
-that a new release never meets the keys and state of the old one. Put `.env`, `config/`
-and `.deploy-state.json` into a folder of their own and name it on every run:
+that a new release never meets the keys and state of the old one. Put `.env` and
+`.deploy-state.json` into a folder of their own and name it on every run:
 
 ```bash
 python -X utf8 -B /srv/request-gateway/deploy.py --private-dir /srv/request-gateway.private deploy
 ```
 
-`deploy.py` then gives compose that `.env` (`--env-file`) and `CONFIG_DIR=<folder>/config`,
-which `compose.yaml` mounts as `/config` (the default is `./config`). It always sets
-`CONFIG_DIR` so, whatever `.env` says.
+`deploy.py` then gives compose that `.env` (`--env-file`).
 
 Your own compose commands against such a stack, the `up` commands in this file included,
 need the same `--env-file <folder>/.env`: without it compose reads no keys, and a service
-it recreates starts without them. Put `CONFIG_DIR=<folder>/config` into that `.env` as well,
-as an absolute path (compose resolves a relative one against the checkout), so that your
-commands mount the same configs as `deploy.py`.
+it recreates starts without them.
 
 Nothing starts without `.env`:
 
@@ -51,8 +52,8 @@ A refusal exits with code 2 before anything is touched.
 **One stack per host.** `deploy.py` always manages the compose project
 `request-gateway`. A second checkout run the same way would recreate the first stack's
 containers and share its volumes. A second stack on one host needs its own project name
-(`docker compose -p <name>`) and its own host ports (`HUB_PROXY_PORT`, `HUB_API_PORT`,
-`GATEWAY_PORT`, `PINGGY_API_PORT`), and `deploy.py` cannot manage it: use plain compose
+(`docker compose -p <name>`) and its own host ports (`GATEWAY_PORT`,
+`PINGGY_API_PORT`), and `deploy.py` cannot manage it: use plain compose
 for it.
 
 Edit `.env` as needed (every setting has a working default):
@@ -65,15 +66,9 @@ Edit `.env` as needed (every setting has a working default):
   the `pinggy` service reads it. Pro gives a tunnel with no time limit and a persistent
   TCP port; there is no free fallback. Without a token the entry stays off and grants
   answer `503 external_bridge_unavailable`, so leave it empty if you use no solver.
-- **Psiphon.** `PSIPHON_COUNT` to fit the host's memory (default `20`, about 45 MiB per
-  client). More than about 60 clients from one IP add no new exits.
-- **Ports.** If the default host ports are taken, set others (`HUB_PROXY_PORT`,
-  `HUB_API_PORT`, `GATEWAY_PORT`, `PINGGY_API_PORT`). A route's `proxy_url` names the
-  published proxy port, so a client on the host uses it as it is; inside the compose
-  network the services still talk to `routes:18888`.
-
-Private provider configs (Proton, WARP, known Opera exits) go into `config/`: see
-[config/README.md](config/README.md).
+- **Ports.** If the default host ports are taken, set others (`GATEWAY_PORT`,
+  `PINGGY_API_PORT`). If the route provider's API is published on another port than `18889`, set
+  `HUB_API_PORT` to it, so that `deploy.py status` can count the routes.
 
 **Images.** Each image is `IMAGE_REGISTRY/<service>`. The images in the default registry
 (`IMAGE_REGISTRY=ghcr.io/bezvozni/request-gateway`) may not be public; then a pull, and a
@@ -91,7 +86,7 @@ echo "$REGISTRY_TOKEN" | docker login ghcr.io -u <user> --password-stdin
 `deploy.py` manages the compose project `request-gateway`. Give your own compose
 commands the same `-p request-gateway`, so both act on one stack.
 
-Build from source:
+The route provider runs already (section 1). Build from source:
 
 ```bash
 docker compose -p request-gateway up -d --build
@@ -105,23 +100,18 @@ docker compose -p request-gateway pull
 docker compose -p request-gateway up -d
 ```
 
-On its first start `opera` scans Opera's direct endpoints (about 20–40 s) when it knows
-none (no `config/opera-endpoints.json`, nothing found before) and keeps what it finds in
-its volume; its pool routes appear after the scan. It scans again every 6 hours
-(`OPERA_DIRECT_SCAN_SECONDS`) and adds new exits.
-
 ## 3. Check that it works
 
 ```bash
 curl -s http://127.0.0.1:18890/v1/health        # the gateway
 curl -s http://127.0.0.1:18889/v1/routes        # the routes, and whether the first checks are done
-python -X utf8 -B -m request_gateway.route_provider.vpn_hub.client capacity   # per provider, no addresses
+python -X utf8 -B -m route_provider_client capacity   # per provider, no addresses
 curl -s "http://127.0.0.1:18890/v1/fetch?url=https://trends.google.com/trends/?geo=US"
 python -X utf8 -B deploy.py status              # images, digests and drift
 ```
 
-`capacity` runs from the repository root: it reads the provider catalogue from
-`request_gateway/route_provider/providers/*/provider.json`.
+`capacity` needs the provider's client, which is one file to install
+([CONTRIBUTING.md](CONTRIBUTING.md), Setup).
 
 ## 4. Update and roll back with `deploy.py`
 
@@ -135,7 +125,7 @@ python -X utf8 -B deploy.py deploy
 # A given release tag or commit image
 python -X utf8 -B deploy.py deploy --release sha-<commit>
 
-# Only some services, e.g. the gateway, leaving the providers, routes and tor running
+# Only some services, e.g. the gateway, leaving pinggy running
 python -X utf8 -B deploy.py deploy --only gateway
 
 # Build locally instead of pulling (needed when you cannot pull from IMAGE_REGISTRY)
@@ -169,24 +159,21 @@ What `deploy.py` guarantees:
   those images.
 - It shows drift between that record and the running containers before it changes
   anything.
-- It starts `routes` first, then the providers, `tor`, `pinggy` and `gateway`.
+- It starts `pinggy`, then `gateway`. It neither touches the route provider nor waits for it.
 - If a deploy fails, it rolls back by itself: the services it replaced go back to their
   previous images, a service it had not reached yet stays as it was.
 - `deploy --only <services>` touches those services and no others, with `--force` and in
   the automatic rollback too. It starts no dependency, no stopped neighbour and no
   `edge` (unless `gateway` is selected), and it leaves containers that `compose.yaml` does
-  not name; only a full deploy or `rollback` removes those. Its health checks cover what
-  it selected and whichever of `routes` and `gateway` ran before it.
+  not name; only a full deploy (no `--only`) or `rollback` removes those. Its health checks
+  cover the gateway if it was selected or ran before.
 
 ### How each service is replaced
 
-- **`routes`** is stopped and started under a running gateway. Nobody leases a route, so
-  there is nothing to drain or restore. Its open proxy connections close, and for a few
-  seconds the sessions' requests through the proxy are refused. After a start the route
-  list is empty until the providers send theirs (within 15 s), and `ready` stays `false`
-  for the first 30 s and then until every route is checked. Until then a route missing
-  from the list does not close its sessions, and it comes back with the same id and exit
-  IP; a changed exit IP closes them at once.
+- **The route provider** is replaced from its own repository, under a running gateway. Nobody
+  leases a route, so there is nothing to drain. For a few seconds the sessions' requests through
+  its proxy are refused. A route missing while its list is not `ready` closes no session, and it
+  comes back with the same id and exit IP; a changed exit IP closes them at once.
 - **`gateway`** is replaced without downtime. The `edge` (Caddy, `docker/edge/Caddyfile`)
   holds the gateway port and forwards to every running gateway container. `deploy.py`
   starts the new gateway beside the old one, waits until Docker reports it healthy, then
@@ -208,34 +195,17 @@ What `deploy.py` guarantees:
   docker compose -p request-gateway up -d --force-recreate edge
   ```
 
-### Providers
+### From a release that still held the route provider
 
-Each provider runs in its own container with its own limits (`<PROVIDER>_CPUS` and
-`<PROVIDER>_MEMORY` in `.env`; `docker stats` shows what each uses). It starts its clients,
-restarts a client that died (after 5 to 60 s), and sends its whole list of routes to
-`routes` at once on a change and every 15 s. `routes` keeps nothing on disk, and it
-forgets a provider that sent nothing for 60 s, together with its routes.
+Up to commit `a167554` this stack ran the route provider and the VPN containers too. The switch is
+in the provider's repository (`DEPLOY.md`, section 6), with its rollback. What matters here:
 
-- New provider settings (counts, countries, configs) take effect with
-  `docker compose -p request-gateway up -d <name>` or `deploy.py deploy --only <name>`;
-  `routes` and the gateway keep running. The provider sends its new list after it starts:
-  `routes` checks the new routes before handing them out; removed routes, and routes with
-  a new address or exit, leave the list, their connections and grants close, and the
-  gateway closes their sessions. Other routes are untouched.
-- `routes` rejects a list with an error as a whole (`400`) and keeps the previous routes;
-  the provider logs `routes_push_failed`. A route id another provider owns gets
-  `409 route_id_taken`.
-- A restart with the same settings changes no routes: while the clients come up, the
-  checks see them unhealthy.
-- To turn a provider off in `.env` (it then runs no client and sends an empty list):
-  `PSIPHON_COUNT=0`; `HIDE_ME_COUNTRIES=,` (a lone comma: blank items are dropped);
-  `OPERA_REGIONS=,` for Opera's regional clients and `OPERA_DIRECT_ENABLED=0` for its
-  pool. Proton and WARP run nothing without their configs in `config/`. An empty value
-  does not work: compose replaces it with the default.
-- Or stop any provider, Tor included, with
-  `docker compose -p request-gateway stop <name>`: after 60 s of silence `routes` forgets
-  its routes, and until then they are unhealthy and not handed out. A stopped service
-  starts again with the next full `deploy.py deploy` or `docker compose up`.
+- Its stack starts before this one is deployed, and both can keep the old volumes and ports.
+- Deploy `--only gateway pinggy`. The stopped `routes`, provider and `tor` containers then stay for
+  a rollback. **A deploy without `--only`, or `rollback`, removes them** as containers this
+  `compose.yaml` does not name; their volumes stay.
+- To go back, run `deploy.py` of the old checkout: `rollback` here returns the images of `gateway`
+  and `pinggy`, not the provider's containers.
 
 ## 5. Versions
 
@@ -247,7 +217,8 @@ deploys a given one and records its digests.
 
 To try a change without touching the running stack, run the gateway on the host on
 another port. It takes routes from the same route provider (`VPN_HUB_URL`, default
-`http://127.0.0.1:18889`) and keeps its state in the `state/` folders of the checkout it
+`http://127.0.0.1:18889`), needs the test dependencies and the provider's client installed
+([CONTRIBUTING.md](CONTRIBUTING.md), Setup), and keeps its state in the `state/` folders of the checkout it
 runs from:
 
 ```bash
@@ -261,11 +232,9 @@ port is the edge's `GATEWAY_PORT`.
 
 ## Security
 
-- All host ports bind to `127.0.0.1` by default. None of the APIs has authentication, the
-  proxy on `18888` lets in anyone who names a route id, and the APIs return grant
-  passwords and cookies. Do not set `BIND_IP=0.0.0.0` on a host reachable from the
+- All host ports bind to `127.0.0.1` by default. None of the APIs has authentication, and they
+  return grant passwords and cookies. Do not set `BIND_IP=0.0.0.0` on a host reachable from the
   internet.
-- Secrets (`.env`, `config/*.json`, `config/wireproxy/*`, `config/warp/*`) stay on the
-  host. They never go into Git or into an image.
+- Secrets (`.env`) stay on the host. They never go into Git or into an image.
 - Every container runs as an unprivileged user with `read_only: true`, `cap_drop: [ALL]`
   and `no-new-privileges:true`.

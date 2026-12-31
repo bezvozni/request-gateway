@@ -19,8 +19,8 @@ import time
 from urllib.parse import urlsplit
 
 from opentelemetry import trace
+from route_provider_client import VPNHubClient
 
-from request_gateway.route_provider.vpn_hub.client import VPNHubClient
 from request_gateway.human_emulator.errors import reported_provider_error
 from request_gateway.session_manager.errors import error_code
 from request_gateway.shared.aio import complete

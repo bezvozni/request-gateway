@@ -48,15 +48,11 @@ site and knows which IPs they hold, and direct clients only want a working route
   container of its own, `pinggy`.
 - **2026-12-09:** in each round, the routes of the services whose routes live shortest go first,
   so they are used before they end.
+- **2026-12-31** (ADR-0157): the route provider moves to its own repository, which keeps a copy of
+  this record and the tests of its side. Named below is what this repository guards.
 
 ## Verification
 
 - `tests/integration/session_manager/test_sessions.py` — `RouteTests`, `OpenOnTests`
-- `tests/integration/route_provider/vpn_hub/test_hub.py` — `HubTests` (the handout and checks of
-  routes)
-- `tests/unit/route_provider/vpn_hub/test_exclude.py` — `ExcludeTests`
-- `tests/integration/route_provider/vpn_hub/test_direct_routes.py` — `DirectRouteTests`
-- `tests/integration/deployment/test_deploy.py` —
-  `LiveRoutesIntegrationTests.test_a_route_given_before_deploy_carries_bytes_after_deploy_and_rollback`
-  (nothing drained or restored across a deploy)
+- `tests/integration/test_route_contract.py` — a session and a grant end when their route moves or goes
 - `tests/unit/pinggy/test_grants.py` — `GrantsTests`

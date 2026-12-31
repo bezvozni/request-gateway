@@ -1,7 +1,10 @@
 """The package has one public consumer API and no former root entry points."""
+import hashlib
 import importlib
+import importlib.metadata
 import importlib.util
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -30,18 +33,30 @@ class PublicAPITests(unittest.TestCase):
         self.assertIsNone(importlib.util.find_spec('request_gateway._compat'))
         self.assertIsNone(importlib.util.find_spec('request_gateway.anti_captcha'))
 
-    def test_session_manager_route_provider_emulator_and_checkers_are_siblings(self):
-        # The gateway uses the session manager, which uses the other three.
+    def test_session_manager_emulator_and_checkers_are_siblings(self):
+        # The gateway uses the session manager, which uses the other two.
         package = Path(bypass.__file__).resolve().parent
-        for name in ('session_manager', 'route_provider', 'human_emulator', 'checkers'):
+        for name in ('session_manager', 'human_emulator', 'checkers'):
             with self.subTest(name=name):
                 self.assertTrue((package / name / '__init__.py').is_file())
         # A checkout updated by git pull may keep ignored state there; no code may stay.
         self.assertEqual([], list((package / 'session_provider').rglob('*.py')))
-        route_provider = (package / 'route_provider').rglob('*.py')
-        upward = [path.relative_to(package).as_posix() for path in route_provider
-                  if 'request_gateway.session_manager' in path.read_text(encoding='utf-8')]
-        self.assertEqual([], upward)
+
+    def test_the_route_provider_is_an_installed_client_and_no_server_code_is_here(self):
+        """The provider's server lives in its own repository; here is its client (D-157)."""
+        package = Path(bypass.__file__).resolve().parent
+        self.assertEqual([], list((package / 'route_provider').rglob('*.py')))
+        self.assertFalse((ROOT / 'route_provider_client').exists())
+        self.assertIs(bypass.VPNHubClient, importlib.import_module('route_provider_client').VPNHubClient)
+
+    def test_the_vendored_client_is_the_one_pinned_and_installed(self):
+        """One wheel, by hash, the same in the images, CI and here (D-157)."""
+        name, version, digest = re.search(r'^(\S+)==(\S+) --hash=sha256:([0-9a-f]{64})$', (
+            ROOT / 'ci' / 'requirements-provider.txt').read_text(encoding='utf-8'), re.M).groups()
+        wheels = list((ROOT / 'vendor').glob('*.whl'))
+        self.assertEqual([wheel.name for wheel in wheels], [f'{name.replace("-", "_")}-{version}-py3-none-any.whl'])
+        self.assertEqual(hashlib.sha256(wheels[0].read_bytes()).hexdigest(), digest)
+        self.assertEqual(importlib.metadata.version(name), version)
 
     def test_proxy_only_import_is_lightweight_and_current_cli_paths_work(self):
         source = ('from request_gateway import VPNHubClient; '
@@ -50,9 +65,7 @@ class PublicAPITests(unittest.TestCase):
         result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-c', source],
             cwd=ROOT, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
-        for name in ('request_gateway.route_provider', 'request_gateway.route_provider.vpn_hub.client'):
-            with self.subTest(name=name):
-                result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-m', name, '--help'],
-                    cwd=ROOT, capture_output=True, text=True, timeout=20)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('usage:', result.stdout)
+        result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-m', 'route_provider_client', '--help'],
+            cwd=ROOT, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('usage:', result.stdout)

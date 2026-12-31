@@ -114,7 +114,7 @@ class SessionService:
         if hub is None:
             # The route provider: one API for every source, VPN or Tor. Which
             # source fits a site's domains is its choice, not this service's.
-            from request_gateway.route_provider.vpn_hub.client import VPNHubClient
+            from route_provider_client import VPNHubClient
             hub = VPNHubClient()
         if make_handle is None:
             from request_gateway.session_manager.handle import make_handle

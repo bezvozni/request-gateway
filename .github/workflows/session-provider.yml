@@ -25,7 +25,9 @@ jobs:
           cache-dependency-path: ci/requirements-*.txt
       - name: Install test dependencies
         shell: bash
-        run: python -m pip install -r ci/requirements-test.txt
+        run: |
+          python -m pip install -r ci/requirements-test.txt
+          python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-provider.txt
       - name: Check configuration, decision contracts and full suite
         shell: bash
         run: python -X utf8 -B request_gateway/check.py
@@ -41,37 +43,11 @@ jobs:
           set -euo pipefail
           docker compose config --quiet
 
-          docker build -t request-gateway/routes:ci -f Dockerfile .
-          python3 tests/container/routes_smoke.py request-gateway/routes:ci
-
           docker build -t request-gateway/gateway:ci -f Dockerfile.gateway --build-arg RELEASE=ci .
           docker run --rm --network none request-gateway/gateway:ci \
             python -c "import request_gateway.server, request_gateway.gateway, request_gateway.client; print('gateway ok')"
           python3 tests/container/gateway_smoke.py request-gateway/gateway:ci
           python3 tests/container/gateway_smoke.py request-gateway/gateway:ci
-
-          # One image per VPN provider. --plan prints what the container would run
-          # and fails when a program it needs is not installed. Providers send their routes
-          # to routes; --plan sends nothing.
-          providers=request_gateway/route_provider/providers
-          pkg=request_gateway.route_provider.providers
-          for provider in opera psiphon hide_me proton warp; do
-            docker build -t "request-gateway/${provider//_/-}:ci" -f "$providers/$provider/Dockerfile" .
-          done
-          offline() { docker run --rm --network none --read-only --tmpfs /tmp -e STATE_DIR=/tmp/state "$@"; }
-          offline request-gateway/opera:ci python -X utf8 -B -c "from $pkg.opera.direct import BINARY; assert BINARY.is_file(), BINARY"
-          offline -e OPERA_DIRECT_SCAN_PREFIXES= request-gateway/opera:ci python -X utf8 -B -m $pkg.opera.container --plan
-          offline -e PSIPHON_COUNT=2 request-gateway/psiphon:ci python -X utf8 -B -m $pkg.psiphon.container --plan
-          offline request-gateway/hide-me:ci python -X utf8 -B -c "import $pkg.hide_me.adapter"
-          offline request-gateway/hide-me:ci python -X utf8 -B -m $pkg.hide_me.container --plan
-          offline request-gateway/proton:ci sh -c "test -x /usr/local/bin/wireproxy && python -X utf8 -B -m $pkg.proton.container --plan"
-          offline request-gateway/warp:ci sh -c "test -x /usr/local/bin/usque && python -X utf8 -B -m $pkg.warp.container --plan"
-
-          # Tor is a provider too: the tor client and its adapter in one image.
-          docker build -t request-gateway/tor:ci -f request_gateway/route_provider/tor/Dockerfile .
-          docker run --rm --network none request-gateway/tor:ci \
-            tor --verify-config -f /etc/tor/torrc
-          offline request-gateway/tor:ci python -X utf8 -B -m request_gateway.route_provider.tor.container --plan
 
           # The solver's entry: ssh is there, and without a token it serves its status
           # with no tunnel and no grants.
@@ -108,27 +84,6 @@ jobs:
           - name: gateway
             dockerfile: Dockerfile.gateway
             with_release_arg: true
-          - name: routes
-            dockerfile: Dockerfile
-            with_release_arg: false
-          - name: opera
-            dockerfile: request_gateway/route_provider/providers/opera/Dockerfile
-            with_release_arg: false
-          - name: psiphon
-            dockerfile: request_gateway/route_provider/providers/psiphon/Dockerfile
-            with_release_arg: false
-          - name: hide-me
-            dockerfile: request_gateway/route_provider/providers/hide_me/Dockerfile
-            with_release_arg: false
-          - name: proton
-            dockerfile: request_gateway/route_provider/providers/proton/Dockerfile
-            with_release_arg: false
-          - name: warp
-            dockerfile: request_gateway/route_provider/providers/warp/Dockerfile
-            with_release_arg: false
-          - name: tor
-            dockerfile: request_gateway/route_provider/tor/Dockerfile
-            with_release_arg: false
           - name: pinggy
             dockerfile: request_gateway/pinggy/Dockerfile
             with_release_arg: false

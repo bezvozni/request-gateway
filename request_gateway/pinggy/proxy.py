@@ -14,8 +14,9 @@ import asyncio
 import base64
 import hmac
 
+from route_provider_client import close, headers, public_destination, relay
+
 from request_gateway.pinggy.errors import EntryError
-from request_gateway.route_provider.network import close, headers, public_destination, relay
 from request_gateway.shared.http_proxy import ProxyRequest, refuse
 
 

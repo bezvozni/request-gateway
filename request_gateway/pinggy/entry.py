@@ -65,7 +65,7 @@ class PinggyEntry(EntryProxy):
         self.api_port = int(os.environ.get('PINGGY_API_PORT') or config.get('api_port', API_PORT))
         self.bind_host = (os.environ.get('PINGGY_HOST') or config.get('bind_host') or '127.0.0.1').strip()
         if routes is None:
-            from request_gateway.route_provider.vpn_hub.client import VPNHubClient
+            from route_provider_client import VPNHubClient
             routes = VPNHubClient()
         self.routes = routes
         self.grants = Grants(self.state / 'refused-destinations.jsonl')
@@ -83,7 +83,7 @@ class PinggyEntry(EntryProxy):
         """Follow the route provider's stream: a route gone or moved ends its grants."""
         if self.follower is not None or not callable(getattr(self.routes, 'watch', None)):
             return
-        from request_gateway.route_provider.vpn_hub.follow import RouteFollower
+        from route_provider_client import RouteFollower
         loop = asyncio.get_running_loop()
 
         def on_event(kind, data):

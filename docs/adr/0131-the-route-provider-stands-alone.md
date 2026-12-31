@@ -1,6 +1,6 @@
 # ADR-0131: The route provider stands alone for clients that need only a route
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0157
 - **Date:** 2026-12-01
 - **Decided by:** the maintainer
 - **Cited as:** `D-131`
@@ -41,10 +41,9 @@ A separate service for direct clients: a second API for the same routes.
   gets routes without any site check, and it is not kept off the IPs the gateway's sessions use.
 - **2026-12-08** (ADR-0155): page checks leave the route provider, and its code imports nothing
   from the layers above it, so its image carries none of them. Providers send it their routes.
+- **2026-12-31** (ADR-0157): the decision stands. It binds the route provider only, so its record
+  goes on in that service's repository, with the tests that guard it.
 
 ## Verification
 
-- `tests/integration/route_provider/vpn_hub/test_direct_routes.py` — `DirectRouteTests`
-- `tests/integration/route_provider/test_boundary.py` — `BoundaryTests`
-- `tests/container/routes_smoke.py` — the shipped `routes` image passes the route contract without
-  network access
+In the route provider's repository, under the same number. Nothing here can break it.

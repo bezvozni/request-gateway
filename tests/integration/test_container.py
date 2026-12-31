@@ -1,4 +1,4 @@
-"""What the gateway needs to run in a Linux container next to a Hub on the Windows host."""
+"""What the gateway needs to run in a Linux container next to the route provider."""
 import asyncio
 import os
 from pathlib import Path
@@ -10,43 +10,6 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from request_gateway.server import build_app
 from request_gateway.human_emulator import credentials
-from request_gateway.route_provider.vpn_hub.client import VPNHubClient
-
-
-class HubAddressTests(unittest.TestCase):
-    def test_default_stays_on_loopback_without_rewriting(self):
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('VPN_HUB_URL', None)
-            client = VPNHubClient()
-        self.assertEqual(client.api_url, 'http://127.0.0.1:18889')
-        route = {'id': 'warp', 'proxy_url': 'http://warp@127.0.0.1:18888'}
-        self.assertEqual(client._relocate(route), route)
-
-    def test_container_address_moves_only_the_proxy_host(self):
-        with patch.dict(os.environ, {'VPN_HUB_URL': 'http://host.docker.internal:18889/'}):
-            client = VPNHubClient()
-        self.assertEqual(client.api_url, 'http://host.docker.internal:18889')
-        body = {'ready': True, 'routes': [{'id': 'warp', 'proxy_url': 'http://warp@127.0.0.1:18888',
-                                           'exit_ip': '127.0.0.1'}],
-                'speed_url': 'http://speed.example:8080/'}
-        moved = client._relocate(body)
-        self.assertEqual(moved['routes'][0]['proxy_url'], 'http://warp@host.docker.internal:18888')
-        self.assertEqual((moved['routes'][0]['id'], moved['routes'][0]['exit_ip']), ('warp', '127.0.0.1'))
-        # Only a route's proxy is on the provider's loopback: other addresses stay.
-        self.assertEqual(moved['speed_url'], body['speed_url'])
-
-    def test_compose_client_uses_the_proxys_own_port_and_keeps_the_hosts(self):
-        # The route provider reports the published port; inside Compose the proxy listens on 18888.
-        with patch.dict(os.environ, {'VPN_HUB_URL': 'http://routes:18889', 'VPN_HUB_PROXY_PORT': '18888'}):
-            client = VPNHubClient()
-        route = client._relocate({'id': 'warp', 'proxy_url': 'http://warp@127.0.0.1:28888'})
-        self.assertEqual(route['proxy_url'], 'http://warp@routes:18888')
-        # The address a client on the host uses, for whoever hands the route on.
-        self.assertEqual(route['host_proxy_url'], 'http://warp@127.0.0.1:28888')
-        for bad in ('0', '70000', 'port'):
-            with self.subTest(bad=bad), patch.dict(os.environ, {'VPN_HUB_PROXY_PORT': bad}):
-                with self.assertRaises(ValueError):
-                    VPNHubClient('http://routes:18889')
 
 
 class SecretFileTests(unittest.TestCase):
@@ -79,45 +42,6 @@ class SignalDrainTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(client.server.app['stop'].wait(), 2)
         finally:
             await client.close()
-
-
-class HubContainerConfigTests(unittest.TestCase):
-    def test_private_upstreams_blocked_by_default_and_allowed_on_opt_in(self):
-        from request_gateway.route_provider.vpn_hub.server import VPNHub
-        with tempfile.TemporaryDirectory() as root:
-            base = {'providers': [{'id': 'opera-eu', 'service': 'opera', 'upstream': 'http://opera:18081'}]}
-            with patch.dict(os.environ, {}, clear=False):
-                os.environ.pop('VPN_HUB_ALLOW_PRIVATE_UPSTREAMS', None)
-                with self.assertRaisesRegex(ValueError, 'upstream_must_be_loopback'):
-                    VPNHub(base, root=root)
-            with patch.dict(os.environ, {'VPN_HUB_ALLOW_PRIVATE_UPSTREAMS': '1', 'VPN_HUB_HOST': '0.0.0.0'}):
-                hub = VPNHub(base, root=root)
-                self.assertEqual(hub.bind_host, '0.0.0.0')
-                self.assertIn('opera-eu', hub.providers)
-            # Dotted external hostnames and public IPs remain rejected even with opt-in.
-            with patch.dict(os.environ, {'VPN_HUB_ALLOW_PRIVATE_UPSTREAMS': '1'}):
-                for bad in ('http://example.com:8080', 'http://8.8.8.8:8080'):
-                    with self.assertRaisesRegex(ValueError, 'upstream_must_be_loopback'):
-                        VPNHub({'providers': [{'id': 'bad', 'upstream': bad}]}, root=root)
-
-    def test_providers_send_container_upstreams_and_never_a_command(self):
-        # The providers send their routes: a container's name is an upstream there,
-        # a program to run never is.
-        import contextlib
-        import io
-        from request_gateway.route_provider.vpn_hub.server import VPNHub, VPNHubError
-        with tempfile.TemporaryDirectory() as root:
-            with patch.dict(os.environ, {'VPN_HUB_ALLOW_PRIVATE_UPSTREAMS': '1'}):
-                hub = VPNHub({'providers': []}, root=root)
-            with patch.object(hub, 'watch_route'), patch.object(hub, 'schedule_check_save'), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                hub.apply_pushed_routes('psiphon', [{'id': 'ps-0', 'upstream': 'http://psiphon:18100'}])
-                self.assertEqual(hub.providers['ps-0'].service, 'psiphon')
-                with self.assertRaises(VPNHubError) as caught:
-                    hub.apply_pushed_routes('psiphon', [
-                        {'id': 'bad-cmd', 'upstream': 'http://127.0.0.1:18100', 'command': ['sh', '-c', 'id']}])
-            self.assertEqual(caught.exception.code, 'invalid_route')
-            self.assertNotIn('bad-cmd', hub.providers)
 
 
 class RouteSourceTests(unittest.IsolatedAsyncioTestCase):

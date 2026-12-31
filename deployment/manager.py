@@ -6,11 +6,8 @@
   ``.deploy-state.json``.
 - Detects and surfaces drift between ``.deploy-state.json`` and live running containers
   before stopping or replacing anything.
-- Replaces ``routes`` (the route provider) by stopping and starting it under a live
-  ``gateway``: nobody holds a route, so there is nothing to drain or restore. Its
-  open proxy connections close; the gateway's sessions keep their routes, which come
-  back with the same ids and exit IPs when the providers send their lists again (every
-  15 s).
+- Never touches the route provider, a stack of its own (D-157): ``status`` shows whether it
+  answers, and a deploy does not wait for it.
 - Replaces a running ``gateway`` without downtime when the ``edge`` (Caddy) holds
   the gateway port: starts the new gateway beside the old one, waits until Docker
   reports it healthy, then stops the old one, which refuses new work (the edge sends
@@ -28,16 +25,13 @@ from pathlib import Path
 import time
 
 from deployment import DeployError
-from deployment.images import EDGE, PROVIDERS, SERVICES, _same_image, _strip_runtime_fields
+from deployment.images import EDGE, SERVICES, _same_image, _strip_runtime_fields
 from deployment.system import DeploySystem
 
-# Start order: routes first, so that the providers' first sends find it (they retry
-# anyway); pinggy and gateway wait for it to be healthy.
-START_ORDER = ('routes', *PROVIDERS, 'tor', 'pinggy', 'gateway')
+# The solver's entry before the gateway that asks it for grants.
+START_ORDER = ('pinggy', 'gateway')
 # An old gateway's time to finish its work: a CAPTCHA solve alone may take 240 s.
 GATEWAY_GRACE = 600
-# What compose.yaml's services depend on: Compose starts, or recreates, these with them.
-DEPENDENCIES = ('routes',)
 STATE_FILENAME = '.deploy-state.json'
 
 
@@ -121,33 +115,14 @@ class DeployManager:
             'routes': {'status_code': routes_code, 'body': routes_body},
         }
 
-    def _wait_healthy(self, *, check_hub=True, check_gateway=True, timeout=90.0, poll_interval=1.0):
+    def _wait_healthy(self, *, timeout=90.0, poll_interval=1.0):
         deadline = self.sys.monotonic() + timeout
-        last_hub = (0, None)
-        last_gw = (0, None)
         while True:
-            hub_ok = True
-            if check_hub:
-                # The route provider answers: its routes come as their checks pass.
-                last_hub = self.sys.http('GET', f'{self.sys.hub_api}/v1/status', timeout=5.0)
-                hub_ok = last_hub[0] == 200 and isinstance(last_hub[1], dict)
-                last_hub = (last_hub[0], None)  # the status lists exit IPs: not for the log
-            gw_ok = True
-            if check_gateway:
-                last_gw = self.sys.http('GET', f'{self.sys.gateway_api}/v1/health', timeout=5.0)
-                gw_ok = (
-                    last_gw[0] == 200
-                    and isinstance(last_gw[1], dict)
-                    and bool(last_gw[1].get('ok'))
-                    and not bool(last_gw[1].get('draining'))
-                )
-            if hub_ok and gw_ok:
+            code, body = self.sys.http('GET', f'{self.sys.gateway_api}/v1/health', timeout=5.0)
+            if code == 200 and isinstance(body, dict) and body.get('ok') and not body.get('draining'):
                 return
             if self.sys.monotonic() >= deadline:
-                raise DeployError(
-                    f'health check timed out after {timeout:.0f}s '
-                    f'(hub={last_hub[0]}:{last_hub[1]}, gateway={last_gw[0]}:{last_gw[1]})'
-                )
+                raise DeployError(f'health check timed out after {timeout:.0f}s (gateway={code}:{body})')
             self.sys.sleep(poll_interval)
 
     def _wait_container_healthy(self, container, timeout, poll_interval):
@@ -223,14 +198,6 @@ class DeployManager:
                 last_err = err
         raise last_err or DeployError('missing immutable image reference')
 
-    @staticmethod
-    def _no_deps(services):
-        """Whether Compose must leave dependencies alone: they are not among ``services``.
-
-        A dependency's environment names the release, so Compose would recreate it even
-        on the same image. Among ``services`` it starts first and the rest wait for it."""
-        return not all(dependency in services for dependency in DEPENDENCIES)
-
     def _apply_target(
         self,
         *,
@@ -243,6 +210,7 @@ class DeployManager:
         health_timeout,
         poll_interval,
         allow_rollback,
+        remove_orphans,
         gateway_grace=GATEWAY_GRACE,
     ):
         previous_snapshot = None
@@ -258,7 +226,7 @@ class DeployManager:
 
         previous_refs = {}
         for svc, info in ((previous_snapshot or {}).get('images') or {}).items():
-            if info.get('ref'):
+            if svc in SERVICES and info.get('ref'):
                 try:
                     previous_refs[svc] = self._resolve_local_image(info)['ref']
                 except DeployError:
@@ -285,19 +253,14 @@ class DeployManager:
             self.save_state(new_state)
             return new_state
 
-        need_routes = 'routes' in changed
         gateway_running = running.get('gateway', {}).get('state') == 'running'
         # Behind the edge a new gateway starts beside the old one, which then
-        # finishes its work. The route provider holds nothing for it: routes is
-        # replaced under a live gateway either way.
+        # finishes its work.
         blue_green = 'gateway' in changed and gateway_running and self.sys.service_running(EDGE)
         need_gateway_stop = gateway_running and not blue_green and 'gateway' in changed
         # A partial deploy answers for what it selected and for what worked before it.
-        check = {'check_hub': whole or 'routes' in selected or running.get('routes', {}).get('state') == 'running',
-                 'check_gateway': whole or 'gateway' in selected or gateway_running}
+        check = whole or 'gateway' in selected or gateway_running
 
-        if need_routes and gateway_running:
-            self.log('The gateway keeps running while routes is replaced (nobody holds a route: nothing to drain).')
         if need_gateway_stop:
             self.log(f'Stopping the gateway: it finishes its work (up to {gateway_grace:.0f}s)...')
             try:
@@ -311,15 +274,16 @@ class DeployManager:
                        if svc in changed and not (svc == 'gateway' and blue_green)]
             if ordered:
                 self.log(f'Starting updated services pinned by immutable digest: {", ".join(ordered)}')
-                self.sys.up_services(ordered, target_refs, release=target_release, no_deps=self._no_deps(ordered),
-                                     force_recreate=force, remove_orphans=whole)
+                self.sys.up_services(ordered, target_refs, release=target_release,
+                                     force_recreate=force, remove_orphans=remove_orphans)
 
             if blue_green:
                 self._rollout_gateway(target_refs, release=target_release, health_timeout=health_timeout,
                                       poll_interval=poll_interval, grace=gateway_grace)
             if whole or 'gateway' in selected:
                 self._ensure_edge()
-            self._wait_healthy(**check, timeout=health_timeout, poll_interval=poll_interval)
+            if check:
+                self._wait_healthy(timeout=health_timeout, poll_interval=poll_interval)
         except Exception as err:
             if not allow_rollback or not previous_refs:
                 raise DeployError(f'deploy failed after replacement: {err}') from err
@@ -334,16 +298,14 @@ class DeployManager:
                            or (svc == 'gateway' and len(self.sys.service_containers('gateway')) > 1)]
                 if 'gateway' in touched and self.sys.service_running('gateway'):
                     self.sys.stop_service('gateway', timeout=int(gateway_grace))
-                # A previous release may name services this compose.yaml no longer has
-                # (tunnels, the one container the providers shared before they got their
-                # own) and lack ones it has (the providers): only recorded services go
-                # back, the rest stay pinned to what was just started.
+                # Only recorded services go back; one the previous release lacks stays pinned
+                # to what was just started.
                 rollback_services = [svc for svc in START_ORDER if svc in previous_refs and svc in touched]
                 rollback_refs = {**target_refs, **previous_refs}
                 if rollback_services:
-                    self.sys.up_services(rollback_services, rollback_refs, release=prev_label,
-                                         no_deps=self._no_deps(rollback_services))
-                self._wait_healthy(**check, timeout=health_timeout, poll_interval=poll_interval)
+                    self.sys.up_services(rollback_services, rollback_refs, release=prev_label)
+                if check:
+                    self._wait_healthy(timeout=health_timeout, poll_interval=poll_interval)
             except Exception as rb_err:
                 raise DeployError(f'deploy failed ({err}); automatic rollback also failed: {rb_err}') from err
             raise DeployError(f'deploy failed ({err}); rolled back to previous immutable images '
@@ -427,6 +389,8 @@ class DeployManager:
             health_timeout=health_timeout,
             poll_interval=poll_interval,
             allow_rollback=True,
+            # Naming the services, even all of them, leaves every other container alone.
+            remove_orphans=not services,
             gateway_grace=gateway_grace,
         )
 
@@ -469,5 +433,6 @@ class DeployManager:
             health_timeout=health_timeout,
             poll_interval=poll_interval,
             allow_rollback=False,
+            remove_orphans=True,
             gateway_grace=gateway_grace,
         )

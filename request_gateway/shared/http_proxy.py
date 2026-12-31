@@ -1,9 +1,9 @@
 """HTTP proxy requests, read the way the route provider's proxy and the solver's entry read them.
 
-Both proxies (``route_provider/vpn_hub/proxy.py`` and ``pinggy/proxy.py``)
-take a request head, its Basic credentials and its destination the same way, and refuse
-the same way. The realm ``VPN Hub`` in a 407 is part of the protocol: the pinggy tunnel's
-health check expects it (AGENTS.md, invariant 6), and ``check.py`` checks this file for it.
+``pinggy/proxy.py`` takes a request head, its Basic credentials and its destination as the
+route provider's proxy does (its contract, D-157), and refuses the same way. The realm
+``VPN Hub`` in a 407 is part of the protocol: the pinggy tunnel's health check expects it
+(AGENTS.md, invariant 6), and ``check.py`` checks this file for it.
 """
 import base64
 from urllib.parse import urlsplit

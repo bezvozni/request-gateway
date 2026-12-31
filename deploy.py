@@ -31,7 +31,7 @@ import sys
 
 from deployment import DeployError
 from deployment.images import (
-    EDGE, PROVIDERS, SERVICE_REPOS, SERVICES, _format_override_yaml, _image_record, _strip_runtime_fields,
+    EDGE, SERVICE_REPOS, SERVICES, _format_override_yaml, _image_record, _strip_runtime_fields,
 )
 from deployment.manager import GATEWAY_GRACE, START_ORDER, STATE_FILENAME, DeployManager, GatewayKept
 from deployment.system import (
@@ -39,7 +39,7 @@ from deployment.system import (
 )
 
 __all__ = [
-    'DEFAULT_PROJECT', 'DEFAULT_REGISTRY', 'EDGE', 'GATEWAY_GRACE', 'OVERRIDE_FILENAME', 'PROVIDERS', 'REPO',
+    'DEFAULT_PROJECT', 'DEFAULT_REGISTRY', 'EDGE', 'GATEWAY_GRACE', 'OVERRIDE_FILENAME', 'REPO',
     'SERVICES', 'SERVICE_REPOS', 'START_ORDER', 'STATE_FILENAME', 'DeployError', 'DeployManager', 'DeploySystem',
     'GatewayKept', '_format_override_yaml', '_image_record', '_strip_runtime_fields', 'main',
 ]
@@ -94,7 +94,7 @@ def _refusal(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Safe Docker Compose deploy/status/rollback for Request Gateway')
     parser.add_argument('--private-dir', default=None,
-                        help='Folder outside the checkout with .env, config/ and .deploy-state.json '
+                        help='Folder outside the checkout with .env and .deploy-state.json '
                              '(default: the checkout itself)')
     sub = parser.add_subparsers(dest='command', required=True)
 
@@ -107,7 +107,7 @@ def main(argv=None):
     p_deploy.add_argument('--release', default=None, help='Target tag (default: RELEASE from .env or latest)')
     p_deploy.add_argument('--only', '--services', dest='only', nargs='+', choices=SERVICES, default=None,
                           help='Update only specific service(s), e.g. --only gateway '
-                               '(leaves providers/routes/tor running)')
+                               '(leaves pinggy running)')
     p_deploy.add_argument('--no-pull', action='store_true',
                           help='Skip docker compose pull (use already present local images)')
     p_deploy.add_argument('--build', action='store_true', help='Build images locally instead of pulling from GHCR')
@@ -136,9 +136,6 @@ def main(argv=None):
         print(f'REFUSED: {refusal}', file=sys.stderr)
         return 2
     system = DeploySystem(private_dir=args.private_dir)
-    if system.outside and not (system.private_dir / 'config').is_dir():
-        print(f'WARNING: no config/ in {system.private_dir}: proton and warp get no configs, '
-              'opera no known exits.', file=sys.stderr)
     manager = DeployManager(system)
 
     try:

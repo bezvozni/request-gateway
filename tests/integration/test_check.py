@@ -3,14 +3,11 @@ the conventions guard and the secret guard must catch one break of each rule the
 check, the place of tests included. Only test modules (``test_*.py``) are exempt
 from the encoding and proxy-URL rules; the smoke scripts and helpers in ``tests/`` keep
 them."""
-import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest import mock
 
-from request_gateway import check
 from request_gateway import conventions
 from request_gateway.check import secret_problems
 from request_gateway.check import source_files
@@ -74,11 +71,13 @@ class ConventionsGuardTests(unittest.TestCase):
         'bom.md': b'\xef\xbb\xbf# Title\n',
         'cut.json': b'{}',
         'docker/python-base.index.json': b'{}',
-        'request_gateway/route_provider/up.py': UPWARD,
-        'tests/unit/route_provider/__init__.py': b'',
-        'tests/unit/route_provider/test_up.py': UPWARD,
-        'request_gateway/session_manager/down.py': b'from request_gateway.route_provider import sources\n'
-                                                   b'print(sources)\n',
+        'request_gateway/checkers/up.py': UPWARD,
+        'tests/unit/checkers/__init__.py': b'',
+        'tests/unit/checkers/test_up.py': UPWARD,
+        'request_gateway/session_manager/down.py': b'from request_gateway.checkers import throughput\n'
+                                                   b'print(throughput)\n',
+        'request_gateway/pinggy/server.py': (b'from route_provider.network import open_upstream\n'
+                                             b'from route_provider_client import relay\nprint(open_upstream, relay)\n'),
     }
 
     def check(self, **known):
@@ -116,13 +115,15 @@ class ConventionsGuardTests(unittest.TestCase):
             'long.py:1: 1 lines over 120 characters (known before the check: 0)',
             'bom.md: starts with a BOM',
             'cut.json: no newline at the end',
-            'request_gateway/route_provider/up.py:1: route_provider may not import session_manager '
+            'request_gateway/pinggy/server.py:1: imports the route provider\'s server '
+            '(route_provider.network); use route_provider_client',
+            'request_gateway/checkers/up.py:1: checkers may not import session_manager '
             '(request_gateway.session_manager); see ALLOWED',
         ]))
 
     def test_known_breaks_pass_and_vanished_ones_must_leave_the_lists(self):
         found = self.check(
-            known_layer_imports={('request_gateway.route_provider.up', 'request_gateway.session_manager'),
+            known_layer_imports={('request_gateway.checkers.up', 'request_gateway.session_manager'),
                                  ('request_gateway.checkers.gone', 'request_gateway.gateway')},
             known_long={'long.py': 1, 'gone.py': 2})
         self.assertNotIn('long.py:1: 1 lines over 120 characters (known before the check: 0)', found)
@@ -134,19 +135,6 @@ class ConventionsGuardTests(unittest.TestCase):
 
     def test_the_repository_keeps_its_conventions(self):
         self.assertEqual(conventions.problems(ROOT, list(source_files(ROOT))), [])
-
-
-class StackGuardTests(unittest.TestCase):
-    def test_a_stack_config_that_runs_provider_processes_fails(self):
-        # The route provider runs no process: each provider keeps its clients in its own
-        # container and sends its routes.
-        with tempfile.TemporaryDirectory() as tmp:
-            stack = Path(tmp) / 'routes-stack.json'
-            stack.write_text(json.dumps({'providers': [{'command': ['client']}]}), encoding='utf-8')
-            with mock.patch.object(check, 'STACK', stack):
-                problems = check.guards()
-        self.assertIn('docker/routes-stack.json: the route provider runs no provider process and keeps no '
-                      'inventory; providers send their routes from their own containers', problems)
 
 
 if __name__ == '__main__':

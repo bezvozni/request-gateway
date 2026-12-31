@@ -50,12 +50,10 @@ Tor inside the Hub, as a service of its routes: rejected, each module keeps its 
 - **2026-12-08** (ADR-0155): Tor is an ordinary provider. Its container keeps a stock of
   circuits, checks their exits and sends them as routes. They enter the route provider's shared
   route table like any provider's, each with its end (`ends_at`). The Hub still has no Tor code.
+- **2026-12-31** (ADR-0157): the route provider moves to its own repository, which keeps a copy of
+  this record and the tests of its side. Named below is what this repository guards.
 
 ## Verification
 
-- `tests/integration/route_provider/test_sources.py` — `ChoiceTests`, `RouteProviderTests`
-- `tests/integration/route_provider/tor/test_circuits.py` — `TorCircuitsTests` (a circuit that
-  changed its exit is dropped)
-
-Not covered by a test: the client-only settings in
-`request_gateway/route_provider/tor/container.torrc`, and that the Hub has no Tor code.
+- `tests/integration/session_manager/test_route_follow.py` —
+  `FirstChecksDueTests.test_a_tor_route_is_due_only_where_tor_serves`

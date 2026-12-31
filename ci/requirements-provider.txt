@@ -1,0 +1,6 @@
+# The route provider's public client, built in its own repository
+# (github.com/bezvozni/route-provider, CONTRACT.md) and kept here as a wheel: that repository
+# is private, and this one builds without it. A new version is a new file in vendor/ and its
+# sha256 here. Install it apart from the rest, since hashes are checked for every line:
+#   python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-provider.txt
+route-provider-client==1.0.0 --hash=sha256:0f0faff60cfe8125f296ee3f54a01f366726802f2ae7f6b3ef40e2677b620164

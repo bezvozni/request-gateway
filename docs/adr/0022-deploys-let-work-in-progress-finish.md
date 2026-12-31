@@ -51,9 +51,10 @@ repeat a paid request.
   memory, so when the old gateway stops, its sessions end, and their clients get
   `unknown_session` and open new ones.
 
+- **2026-12-31** (ADR-0157): the route provider is deployed from its own repository; a deploy here
+  never touches it.
+
 ## Verification
 
 - `tests/integration/deployment/test_deploy.py` — `BlueGreenGatewayTests` (the old gateway
-  finishes its work), `DeployManagerTests.test_deploy_and_rollback_replace_routes_without_a_drain`
-  and `LiveRoutesIntegrationTests.test_a_route_given_before_deploy_carries_bytes_after_deploy_and_rollback`
-  (a route given before a deploy carries bytes after it)
+  finishes its work), `DeployManagerTests.test_a_deploy_neither_waits_for_the_route_provider_nor_asks_it`

@@ -112,7 +112,7 @@ def imported(name):
 
 class ImageTests(unittest.TestCase):
     def test_every_module_an_image_runs_is_copied_into_it(self):
-        self.assertGreaterEqual(len(IMAGES), 8)
+        self.assertGreaterEqual(len(IMAGES), 1)
         for dockerfile in IMAGES:
             files = copied(dockerfile)
             with self.subTest(image=dockerfile.relative_to(ROOT).as_posix()):
@@ -120,6 +120,14 @@ class ImageTests(unittest.TestCase):
                 for name in sorted(files):
                     if name.endswith('.py'):
                         self.assertEqual(imported(name) - files, set(), f'{name} imports what the image lacks')
+
+    def test_every_image_installs_the_vendored_route_client(self):
+        self.assertTrue(in_context('vendor/route_provider_client-1.0.0-py3-none-any.whl'))
+        for dockerfile in [*IMAGES, ROOT / 'Dockerfile.gateway']:
+            text = dockerfile.read_text(encoding='utf-8')
+            with self.subTest(image=dockerfile.relative_to(ROOT).as_posix()):
+                self.assertIn('COPY vendor/ /tmp/vendor/\n', text)
+                self.assertIn('--no-index --no-deps --find-links /tmp/vendor -r /tmp/requirements-provider.txt', text)
 
     def test_every_image_that_runs_shared_code_copies_all_of_shared(self):
         shared = {path.relative_to(ROOT).as_posix() for path in (ROOT / 'request_gateway' / 'shared').glob('*.py')}
@@ -129,13 +137,13 @@ class ImageTests(unittest.TestCase):
 
     def test_a_missing_module_is_found(self):
         # The check itself: a file that imports a module the image does not copy.
-        files = {'request_gateway/route_provider/vpn_hub/proxy.py'}
+        files = {'request_gateway/pinggy/proxy.py'}
         self.assertIn('request_gateway/shared/http_proxy.py',
-                      imported('request_gateway/route_provider/vpn_hub/proxy.py') - files)
+                      imported('request_gateway/pinggy/proxy.py') - files)
         self.assertTrue(in_context('request_gateway/shared/domains.py'))
         # No test enters a context: .dockerignore keeps tests/ out as a whole.
         tests = [path.relative_to(ROOT).as_posix() for path in (ROOT / 'tests').rglob('*') if path.is_file()]
-        self.assertGreater(len(tests), 60)
+        self.assertGreater(len(tests), 40)
         self.assertEqual([name for name in tests if in_context(name)], [])
 
     def test_dockerignore_is_read_as_docker_reads_it(self):

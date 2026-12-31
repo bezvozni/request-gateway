@@ -1,6 +1,6 @@
 # ADR-0153: The route provider is one service, and it chooses the source
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0157
 - **Date:** 2026-12-07
 - **Decided by:** the maintainer
 - **Cited as:** `D-153`
@@ -55,7 +55,9 @@ place.
   the same ids, since a Tor route's id is its exit IP. So the cost above, that Tor routes do not
   survive a restart, no longer holds. While the route provider is down, Tor is still unreachable
   through it.
+- **2026-12-31** (ADR-0157): the decision stands. It binds the route provider only, so its record
+  goes on in that service's repository, with the tests that guard it.
 
 ## Verification
 
-- `tests/integration/route_provider/test_sources.py` — `ChoiceTests`, `RouteProviderTests`
+In the route provider's repository, under the same number. Nothing here can break it.

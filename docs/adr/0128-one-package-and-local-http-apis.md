@@ -42,6 +42,8 @@ as any consumer had not moved.
   may use `shared/`. A layer imports only the layers below it: `ALLOWED` in
   `request_gateway/conventions.py`, which `check.py --quick` enforces. The containers are
   `gateway`, `routes`, `tor`, `pinggy`, `edge` and one per VPN provider (`compose.yaml`).
+- **2026-12-31** (ADR-0157): the route provider leaves the package. The session manager uses it
+  through an installed client, and the containers here are `gateway`, `pinggy` and `edge`.
 
 ## Verification
 

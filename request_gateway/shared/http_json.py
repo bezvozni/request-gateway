@@ -1,17 +1,15 @@
 """JSON over HTTP between this project's own services, and their error answers.
 
-The services' APIs answer JSON: the route provider (``vpn_hub/client.py``), the pinggy
-service (``pinggy/client.py``) and the providers' pushes (``providers/supervisor.py``).
-Their clients go straight to the service: proxy variables in the environment are
+The pinggy service answers JSON (``pinggy/client.py``), as the route provider does, whose
+client is a package of its own (D-157). The client goes straight to the service: proxy variables in the environment are
 ignored. An error answer is ``{"error": code}``; a 503 also says ``Retry-After: 5``.
 
-aiohttp is imported only by ``error_response``: provider images without it use the
-clients here.
+aiohttp is imported only by ``error_response``.
 
 Each call is a CLIENT span that hands its trace on in ``traceparent``, so the called
 service's spans join the caller's trace (D-156). The span names the endpoint's
 ``template`` and the server's address, never the URL: a path may carry a grant or
-route id. The providers' images carry no OpenTelemetry: there a call is not traced.
+route id. Without OpenTelemetry installed a call is not traced.
 """
 import json
 import urllib.error
