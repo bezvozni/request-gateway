@@ -17,7 +17,10 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import ClientSession, ClientTimeout, web
 from aiohttp.test_utils import TestServer
 
+import yaml
+
 import deploy
+from deployment.manager import DEPENDENCIES
 from request_gateway.route_provider.vpn_hub import health as hub_health
 from request_gateway.route_provider.vpn_hub.client import VPNHubClient
 from request_gateway.route_provider.network import headers
@@ -67,6 +70,12 @@ class FakeDeploySystem:
             gw = initial_running['gateway']
             self.gateway_containers[gw['container_id']] = {'ref': gw['ref'], 'state': gw['state'], 'health': 'healthy'}
         self.new_containers = 0
+        # What Compose does beside what it is asked: it recreates a container whose
+        # environment changed, dependencies included, and removes orphans.
+        self.config = {svc: (info.get('ref'), None) for svc, info in initial_running.items()}
+        self.recreated: list[str] = []
+        self.orphans = {'neighbour'}
+        self.up_fails_at: tuple[str, str] | None = None   # (service, ref) that cannot start
         for info in initial_running.values():
             if info.get('ref'):
                 self.available_by_ref[info['ref']] = dict(info)
@@ -162,7 +171,11 @@ class FakeDeploySystem:
         no_deps: bool = False,
         scale: dict[str, int] | None = None,
         no_recreate: bool = False,
+        force_recreate: bool = False,
+        remove_orphans: bool = False,
     ) -> None:
+        if remove_orphans:
+            self.orphans.clear()
         self.events.append(('up', tuple(services), dict(pinned_images), release, no_deps, scale, no_recreate))
         if scale:
             # Compose with --no-recreate --scale: the running containers stay, one more starts.
@@ -172,10 +185,24 @@ class FakeDeploySystem:
             health = 'unhealthy' if ref == self.gateway_unhealthy_on_ref else 'healthy'
             self.gateway_containers[f'gw-new-{self.new_containers}'] = {'ref': ref, 'state': 'running', 'health': health}
             return
-        for svc in services:
+        with_deps = list(services)
+        if not no_deps and {'pinggy', 'gateway'} & set(services) and 'routes' not in services:
+            with_deps.insert(0, 'routes')
+        for svc in with_deps:
             ref = pinned_images[svc]
+            config = (ref, release if svc in ('routes', 'gateway') else None)
+            forced = force_recreate and svc in services
+            if not forced and self.config.get(svc) == config and self.service_running(svc):
+                continue
+            if self.up_fails_at == (svc, ref):
+                self.running[svc] = {**self.available_by_ref[ref], 'state': 'created', 'health': None,
+                                     'container_id': f'{svc}-failed'}
+                raise deploy.DeployError(f'command failed (1): docker compose up: {svc}')
+            self.config[svc] = config
+            self.recreated.append(svc)
             src = self.available_by_ref[ref]
-            self.running[svc] = {**src, 'state': 'running', 'health': 'healthy'}
+            self.running[svc] = {**src, 'state': 'running', 'health': 'healthy',
+                                 'container_id': f'{svc}-{len(self.recreated)}'}
             if svc == 'routes':
                 self.hub_api_down = False
             if svc == 'gateway':
@@ -528,6 +555,107 @@ class DeployManagerTests(unittest.TestCase):
                 self.assertEqual(sys_fake.running[svc]['ref'], old[svc]['ref'])
 
 
+class PartialDeployTests(unittest.TestCase):
+    """``--only`` touches the selected services and no others: with ``--force``, when Compose
+    fails halfway and in the automatic rollback (D-132)."""
+
+    def setUp(self):
+        self.v1 = _fake_release('gw-1', '1')
+        self.v2 = _fake_release('gw-2', '2')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sys = FakeDeploySystem(Path(tmp.name), self.v1)
+        self.sys.register_release('gw-1', self.v1)
+        self.sys.register_release('gw-2', self.v2)
+        self.sys.edge_running = True
+        self.mgr = deploy.DeployManager(system=self.sys, logger=lambda _: None)
+
+    def deploy(self, *services, **options):
+        return self.mgr.deploy(release='gw-2', services=services, health_timeout=1.0, poll_interval=0.5, **options)
+
+    def assert_untouched(self, *selected):
+        for svc in deploy.SERVICES:
+            if svc not in selected:
+                self.assertEqual(self.sys.running[svc], self.v1[svc], svc)
+        self.assertEqual(self.sys.orphans, {'neighbour'})
+
+    def test_force_recreates_the_selected_service_alone(self):
+        self.sys.register_release('gw-2', self.v1)   # the same images under a new tag
+        self.deploy('psiphon', force=True)
+        self.assertEqual(self.sys.recreated, ['psiphon'])
+        self.assert_untouched('psiphon')
+
+    def test_force_on_the_whole_stack_recreates_every_service(self):
+        self.sys.register_release('gw-2', self.v1)
+        self.mgr.deploy(release='gw-2', force=True, poll_interval=0.1)
+        self.assertEqual(set(self.sys.recreated), set(deploy.SERVICES) - {'gateway'})
+        self.assertEqual(list(self.sys.gateway_containers), ['gw-new-1'])
+        self.assertEqual(self.sys.orphans, set())
+
+    def test_the_solver_entry_does_not_bring_routes_along(self):
+        self.deploy('pinggy')
+        self.assertEqual(self.sys.recreated, ['pinggy'])
+        self.assert_untouched('pinggy')
+
+    def test_a_stopped_service_outside_the_selection_stays_stopped(self):
+        self.v1['tor'] = {**self.v1['tor'], 'state': 'exited'}
+        self.sys.running['tor'] = dict(self.v1['tor'])
+        self.deploy('opera')
+        self.assertEqual(self.sys.recreated, ['opera'])
+        self.assert_untouched('opera')
+
+    def test_a_stopped_gateway_or_edge_does_not_fail_or_start_with_a_provider(self):
+        self.v1['gateway'] = {**self.v1['gateway'], 'state': 'exited'}
+        self.sys.running['gateway'] = dict(self.v1['gateway'])
+        self.sys.edge_running = False
+        self.deploy('opera')
+        self.assertFalse(self.sys.edge_running)
+        self.assert_untouched('opera')
+
+    def test_a_failed_provider_goes_back_alone_and_the_gateway_is_not_stopped(self):
+        self.sys.up_fails_at = ('warp', self.v2['warp']['ref'])
+        with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
+            self.deploy('opera', 'warp')
+        # opera was replaced before warp failed: both go back, nothing else moves.
+        self.assertEqual(self.sys.recreated, ['opera', 'opera', 'warp'])
+        for svc in ('opera', 'warp'):
+            self.assertEqual((self.sys.running[svc]['ref'], self.sys.running[svc]['state']),
+                             (self.v1[svc]['ref'], 'running'))
+        self.assertEqual([e for e in self.sys.events if e[0] in ('stop', 'stop_container')], [])
+        self.assert_untouched('opera', 'warp')
+
+    def test_a_service_compose_never_reached_is_not_replaced_by_the_rollback(self):
+        self.sys.up_fails_at = ('opera', self.v2['opera']['ref'])
+        with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
+            self.deploy('opera', 'warp')
+        self.assertEqual(self.sys.recreated, ['opera'])
+        self.assert_untouched('opera')
+
+    def test_a_failed_full_deploy_leaves_a_gateway_it_had_not_reached(self):
+        self.sys.up_fails_at = ('opera', self.v2['opera']['ref'])
+        with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
+            self.mgr.deploy(release='gw-2', health_timeout=1.0, poll_interval=0.5)
+        self.assertEqual(self.sys.running['gateway'], self.v1['gateway'])
+        self.assertEqual({svc: self.sys.running[svc]['ref'] for svc in deploy.SERVICES},
+                         {svc: self.v1[svc]['ref'] for svc in deploy.SERVICES})
+
+    def test_a_rollout_cut_short_with_two_gateways_goes_back_to_one(self):
+        def refuse(container, timeout):
+            raise deploy.DeployError('stop refused')
+        self.sys.stop_container = refuse
+        with self.assertRaisesRegex(deploy.DeployError, 'rolled back'):
+            self.deploy('gateway')
+        self.assertIn(('stop', 'gateway'), self.sys.events)
+        self.assertEqual(self.sys.running['gateway']['ref'], self.v1['gateway']['ref'])
+        self.assertEqual(len(self.sys.gateway_containers), 1)
+        self.assert_untouched('gateway')
+
+    def test_the_known_dependencies_are_those_of_compose(self):
+        stack = yaml.safe_load((Path(deploy.__file__).resolve().parent / 'compose.yaml').read_text(encoding='utf-8'))
+        found = {name for service in stack['services'].values() for name in service.get('depends_on', ())}
+        self.assertEqual(found, set(DEPENDENCIES))
+
+
 class BlueGreenGatewayTests(unittest.TestCase):
     """Behind the edge a new gateway starts beside the old one, which then finishes its work
     (D-022)."""
@@ -610,7 +738,7 @@ class BlueGreenGatewayTests(unittest.TestCase):
         # A gateway from before the edge still publishes the port: the deploy goes on.
         self.sys.edge_running = False
         self.sys.edge_start_error = deploy.DeployError('port is already allocated')
-        res = self.mgr.deploy(release='gw-2', services=('routes',), poll_interval=0.1)
+        res = self.mgr.deploy(release='gw-2', services=('routes', 'gateway'), poll_interval=0.1)
         self.assertIn(('start_edge',), self.sys.events)
         self.assertEqual(res['current']['images']['routes']['ref'], self.v2['routes']['ref'])
 
@@ -635,8 +763,15 @@ class DeployCommandTests(unittest.TestCase):
                              no_deps=True, scale={'gateway': 2}, no_recreate=True)
         command = self.calls[-1]
         self.assertEqual(command[command.index('up'):],
-                         ['up', '-d', '--no-build', '--pull', 'never', '--remove-orphans', '--no-deps',
+                         ['up', '-d', '--no-build', '--pull', 'never', '--no-deps',
                           '--no-recreate', '--scale', 'gateway=2', 'gateway'])
+
+    def test_orphans_go_and_containers_are_forced_only_when_asked(self):
+        self.sys.up_services(['routes'], {}, release='gw-2', force_recreate=True, remove_orphans=True)
+        command = self.calls[-1]
+        self.assertEqual(command[command.index('up'):],
+                         ['up', '-d', '--no-build', '--pull', 'never', '--remove-orphans', '--force-recreate',
+                          'routes'])
 
     def test_the_edge_is_fetched_only_when_missing(self):
         self.sys.start_edge()

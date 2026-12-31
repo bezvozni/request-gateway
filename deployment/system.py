@@ -258,20 +258,26 @@ class DeploySystem:
         no_deps=False,
         scale=None,
         no_recreate=False,
+        force_recreate=False,
+        remove_orphans=False,
     ):
+        """Start ``services`` on their pinned images. ``no_deps`` keeps Compose from starting
+        or recreating what they depend on. ``remove_orphans`` is for the whole stack only:
+        it removes every container of the project that compose.yaml does not name."""
         override = self.private_dir / OVERRIDE_FILENAME
         tmp = self.private_dir / (OVERRIDE_FILENAME + '.tmp')
         tmp.write_text(_format_override_yaml(pinned_images), encoding='utf-8')
         os.replace(tmp, override)
         try:
-            # --remove-orphans: compose.yaml is the whole stack; a service it no longer
-            # names (the single tunnels container from before each provider got its own)
-            # must not keep running.
-            args = ['up', '-d', '--no-build', '--pull', 'never', '--remove-orphans']
+            args = ['up', '-d', '--no-build', '--pull', 'never']
+            if remove_orphans:
+                args.append('--remove-orphans')
             if no_deps:
                 args.append('--no-deps')
             if no_recreate:
                 args.append('--no-recreate')
+            if force_recreate:
+                args.append('--force-recreate')
             for service, count in (scale or {}).items():
                 args.extend(['--scale', f'{service}={count}'])
             args.extend(services)
