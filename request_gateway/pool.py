@@ -7,7 +7,9 @@ serves the request. One request at a time per session. A key's requests are its
 holder's only word that it is still there: after ``idle_seconds`` (the
 gateway's ``IDLE_SECONDS``) without one the key is let go. The pool keeps a session
 only while it is used: one that served no request for ``idle_seconds`` is closed and
-its route goes back. A client's own session (``POST /v1/sessions``) is never
+its route goes back. A session with a CAPTCHA solution was paid for, and the next page
+would pay again: it stays idle for up to ``SOLVED_IDLE_SECONDS`` while the solution is
+younger than ``SOLUTION_SECONDS``. A client's own session (``POST /v1/sessions``) is never
 the pool's.
 
 A resting session is skipped (``pacing.py``); a request waits for one that rests
@@ -21,6 +23,12 @@ import contextlib
 
 from request_gateway.errors import FetchFailed
 from request_gateway.session_manager.service import SessionUnavailable
+
+# How long a session with a CAPTCHA solution may serve no request before it is closed, and how
+# long a solution is good for. Upwork on production, 2026-12-31: a new CAPTCHA came 30 min after
+# the solve; the pauses between pages reached 18 min, 95% of them were under 3 min (#45).
+SOLVED_IDLE_SECONDS = 15 * 60
+SOLUTION_SECONDS = 30 * 60
 
 
 class SessionPool:
@@ -49,6 +57,19 @@ class SessionPool:
         """The gateway's own sessions of the site; a client's session is its holder's."""
         return [sid for sid, s in self.service.sessions.items()
                 if s.site is site and s.heartbeat_seconds is None]
+
+    def _solution_good(self, session):
+        """Whether the session has a CAPTCHA solution the site should still accept."""
+        return (session.solved_at is not None
+                and session.solved_at + SOLUTION_SECONDS > self.wall_clock())
+
+    def _idle_window(self, session):
+        return SOLVED_IDLE_SECONDS if self._solution_good(session) else self.idle_seconds
+
+    def stocked(self, site):
+        """Whether the site has as many own sessions with a good solution as the pool may hold."""
+        solved = [sid for sid in self._own(site) if self._solution_good(self.service.sessions[sid])]
+        return len(solved) >= self.max_sessions_per_site
 
     async def take(self, site, key, host, deadline):
         """An idle live session of the site that may send to ``host`` now, or a new one.
@@ -220,7 +241,8 @@ class SessionPool:
         """Let go of keys nobody asks with any more and close the own sessions nobody uses.
 
         A released key's session is the pool's from then on: idle as long as the key
-        was, it goes in the same pass. Returns how many sessions were closed."""
+        was, it goes in the same pass, unless its CAPTCHA solution is still good.
+        Returns how many sessions were closed."""
         now, closing = self.wall_clock(), []
         async with self.changed:
             for key, seen in list(self.key_seen.items()):
@@ -234,7 +256,8 @@ class SessionPool:
             for session_id, session in self.service.sessions.items():
                 if (session.heartbeat_seconds is None and session_id not in self.busy
                         and session_id not in keyed
-                        and self.used.get(session_id, session.issued_at) + self.idle_seconds <= now):
+                        and self.used.get(session_id, session.issued_at)
+                        + self._idle_window(session) <= now):
                     self.busy.add(session_id)
                     closing.append(session_id)
         for session_id in closing:

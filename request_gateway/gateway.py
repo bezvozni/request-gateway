@@ -19,7 +19,8 @@ A new route is checked on every site it serves before the site's sessions get it
 ``FIRST_CHECK_WORKERS`` at a time and in the site's spacing. A request waiting for
 the site takes that session; nobody needs it, it goes after ``IDLE_SECONDS`` like
 any other. So a site nobody asks for pages gets no first check: its session, and the
-solve paid for it, would be thrown away. A draining gateway starts no first check.
+solve paid for it, would be thrown away. Neither does a site whose pool is already full of
+sessions with a good CAPTCHA solution. A draining gateway starts no first check.
 
 A 429 is the gateway's own business, the same for any site: the request
 goes on from another IP within its attempts and wait. When none can serve, the
@@ -64,8 +65,8 @@ _SESSION_HEADERS = frozenset((
     'connection', 'keep-alive', 'transfer-encoding', 'te', 'trailer', 'upgrade'))
 _SESSION_PREFIXES = ('proxy-', 'sec-ch-ua')
 RANGE_ENCODING = 'identity;q=1, *;q=0'
-# A key or a pool session without a request for this long is let go,
-# the same window as a client's session.
+# A key or a pool session without a request for this long is let go, the same window as a
+# client's session. A session with a CAPTCHA solution stays longer (``pool.py``).
 IDLE_SECONDS = 15
 # First checks of new routes that run at once; the others wait their turn.
 FIRST_CHECK_WORKERS = 2
@@ -165,8 +166,9 @@ class Gateway:
         Its turn among ``FIRST_CHECK_WORKERS``, then the site's spacing: the check page is
         a request from the route's IP like any other. The session it opens is the pool's.
         A failure the route is to blame for keeps the route out of the site (the session
-        service's rule). A site not in use is not opened: its next session checks its
-        route itself. Returns the session id, or the failure's code."""
+        service's rule). A site not in use, or with a full pool of solved sessions, is not
+        opened: its next session checks its route itself. Returns the session id, or the
+        failure's code."""
         try:
             async with self.first_check_turns:
                 if self.draining:
@@ -177,6 +179,9 @@ class Gateway:
                     if not self.in_use(site):
                         self._count_first_check(site, 'skipped')
                         return 'site_not_in_use'
+                    if self.pool.stocked(site):
+                        self._count_first_check(site, 'skipped')
+                        return 'pool_stocked'
                     now = self.wall_clock()
                     at = self.pacer.slot_at(site, ip, host)
                     if at <= now:

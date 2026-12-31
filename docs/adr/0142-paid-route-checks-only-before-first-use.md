@@ -42,10 +42,14 @@ a solver. The question was how often to spend it.
   sites whose collectors were stopped: the pool closed those sessions unused, and their solves
   were paid for nothing. A route not checked this way is checked by the opening of the first
   session it is issued for.
+- **2026-12-31** (#45): the pool keeps a session with a paid solve for up to 15 idle minutes while
+  the solve is under 30 minutes old, instead of 15 seconds, so a solve serves more pages. A first
+  check is skipped while the site's pool is full of such sessions: one more would be paid for
+  and not needed.
 
 ## Verification
 
-- `tests/integration/test_gateway.py` — `FirstCheckTests`
+- `tests/integration/test_gateway.py` — `FirstCheckTests`, `GatewayTests`
 - `tests/integration/session_manager/test_route_follow.py` — `FirstChecksDueTests`
 - `tests/integration/session_manager/test_sessions.py` — `OpenOnTests`
 

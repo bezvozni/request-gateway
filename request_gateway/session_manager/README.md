@@ -175,7 +175,8 @@ Clients never pick a solver: CAPTCHA is the session manager's business.
   one of `FIRST_CHECK_WORKERS` (2) turns and for the site's and the IP's pacing, then calls
   `SessionService.open_on(site, route)`. When its turn comes and no client has asked the site
   for a page within `IDLE_SECONDS` (15 s), the check is skipped: the pool would close its session
-  unused, and a solve paid for it would be lost.
+  unused, and a solve paid for it would be lost. It is also skipped when the site's pool is full
+  of sessions with a good solve (`SessionPool.stocked`).
 - `open_on` opens a pool session of the site on exactly that route, under the same rules as any
   session (`route_taken` when the site refused the route lately or another of its sessions has
   the route or its IP). The check is the ordinary warm-up, so a solved session is not wasted: the

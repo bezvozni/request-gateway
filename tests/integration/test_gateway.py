@@ -11,6 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from request_gateway.client import SessionClient, SessionError, outcome
 from request_gateway.gateway import FIRST_CHECK_WORKERS, IDLE_SECONDS, FetchFailed, Gateway, retry_after
+from request_gateway.pool import SOLUTION_SECONDS, SOLVED_IDLE_SECONDS
 from request_gateway import server
 from request_gateway.server import PORT, build_app, listen_port
 from request_gateway.session_manager.sites import SITES, Pacing
@@ -270,6 +271,42 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.world.now += 2
         self.assertEqual(await self.gateway.release_idle(), 1)
         self.assertEqual((self.service.sessions, self.issued()[0].closed, len(self.issued())), ({}, True, 1))
+
+    async def test_an_idle_session_with_a_solution_stays_while_the_solution_is_good(self):
+        self.world.outcomes = ['solved']
+        await self.gateway.fetch(FH_URL)
+        self.world.now += SOLVED_IDLE_SECONDS - 1
+        self.assertEqual(await self.gateway.release_idle(), 0)
+        await self.gateway.fetch(FH_URL)            # the next page pays for no other solve
+        self.assertEqual(len(self.issued()), 1)
+        self.world.now += SOLVED_IDLE_SECONDS
+        self.assertEqual(await self.gateway.release_idle(), 1)
+
+    async def test_an_old_solution_keeps_no_idle_session(self):
+        self.world.outcomes = ['solved']
+        await self.gateway.fetch(FH_URL)
+        for _ in range(3):
+            self.world.now += SOLUTION_SECONDS / 3
+            await self.gateway.fetch(FH_URL)
+        self.world.now += IDLE_SECONDS - 1
+        self.assertEqual(await self.gateway.release_idle(), 0)
+        self.world.now += 1
+        self.assertEqual(await self.gateway.release_idle(), 1)
+
+    async def test_a_solve_in_an_open_session_counts_from_that_solve(self):
+        await self.gateway.fetch(FH_URL)
+        self.pages.answers = [(403, FH_CHALLENGE, HTML), (200, FH_PAGE, HTML)]
+        self.world.outcomes = ['solved']
+        self.assertTrue((await self.gateway.fetch(FH_URL))['solved'])
+        self.world.now += SOLVED_IDLE_SECONDS - 1
+        self.assertEqual(await self.gateway.release_idle(), 0)
+
+    async def test_a_key_let_go_leaves_its_solved_session_to_the_pool(self):
+        self.world.outcomes = ['solved']
+        keyed = await self.gateway.fetch(FH_URL, key='k')
+        self.world.now += IDLE_SECONDS
+        self.assertEqual((await self.gateway.release_idle(), self.gateway.pool.sticky), (0, {}))
+        self.assertEqual((await self.gateway.fetch(FH_URL))['route'], keyed['route'])
 
     async def test_keyless_requests_take_neither_a_keys_session_nor_a_clients(self):
         client = await self.service.create('freelancehunt', renewed=True)
@@ -915,6 +952,20 @@ class FirstCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(site, route) for _, site, route in self.opened], [('upwork', 'route-9')])
         self.world.now += IDLE_SECONDS
         self.assertFalse(self.gateway.in_use(upwork))
+
+    async def test_no_first_check_while_the_pool_is_full_of_solved_sessions(self):
+        freelancehunt = self.service.sites['freelancehunt']
+        self.gateway.pool.max_sessions_per_site = 1
+        self.world.outcomes = ['solved']
+        await self.gateway.fetch(FH_URL)
+        self.due((freelancehunt, self.new))
+        self.gateway.check_new_routes()
+        self.assertEqual(await self.checked(), ['pool_stocked'])
+        self.assertEqual(self.opened, [])
+        self.world.now += SOLUTION_SECONDS          # the solution is old: the check is made again
+        self.gateway.check_new_routes()
+        await self.checked()
+        self.assertEqual([site for _, site, _ in self.opened], ['freelancehunt'])
 
     async def test_a_draining_gateway_starts_none_and_drops_those_waiting(self):
         self.due(*((site, self.new) for site in self.service.sites.values()))
