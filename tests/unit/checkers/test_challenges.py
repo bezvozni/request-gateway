@@ -1,11 +1,13 @@
-"""A protection's challenge or block by its own signals: page markers and Google's gates."""
+"""A protection's challenge or block by its own signals: page markers and Google's gates.
+D-158: response shapes use original synthetic publication fixtures.
+"""
 import unittest
 
 from request_gateway.checkers.challenges import classify_page, google_gate, page_challenge
 
 from tests.support import FIXTURES
 
-GOOGLE_SORRY = (FIXTURES / 'google-sorry-403.html').read_text(encoding='utf-8')
+GOOGLE_SORRY = (FIXTURES / 'google-unusual-traffic-synthetic.html').read_text(encoding='utf-8')
 FH_URL = 'https://freelancehunt.com/project/demo/1.html'
 
 

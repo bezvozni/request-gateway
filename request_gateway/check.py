@@ -53,6 +53,28 @@ def secret_problems(root, files):
                 yield f'{name}: looks like a key or a proxy URL with a password'
 
 
+
+def fixture_problems(root):
+    """D-158: published response fixtures are small, original plain-text examples."""
+    folder = root / 'tests' / 'fixtures'
+    for path in sorted(folder.rglob('*') if folder.is_dir() else ()):
+        if not path.is_file() or path.name == 'README.md':
+            continue
+        name = path.relative_to(root).as_posix()
+        if path.suffix != '.html':
+            yield f'{name}: fixture must be uncompressed HTML'
+            continue
+        raw = path.read_bytes()
+        try:
+            raw.decode('utf-8')
+        except UnicodeDecodeError:
+            yield f'{name}: fixture is not UTF-8'
+        if len(raw) > 8192:
+            yield f'{name}: stored fixture exceeds 8 KiB'
+        if not raw.startswith(b'<!-- Synthetic fixture authored for this project;'):
+            yield f'{name}: missing synthetic-fixture provenance marker'
+
+
 def guards():
     problems = []
     proxy = (PACKAGE / 'shared' / 'http_proxy.py').read_text(encoding='utf-8')
@@ -80,6 +102,7 @@ def guards():
     from request_gateway import conventions
     problems += conventions.problems(ROOT, tracked)
     problems += secret_problems(ROOT, tracked)
+    problems += fixture_problems(ROOT)
     return problems
 
 
