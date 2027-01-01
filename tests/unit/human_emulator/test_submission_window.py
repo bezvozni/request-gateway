@@ -6,10 +6,10 @@ import json
 import unittest
 from unittest.mock import patch
 
-from request_gateway import SolverSubmissionWindowTooShort
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway import CaptchaAISolver
-from request_gateway.human_emulator.tasks.base import _Solver
+from problem_solvers import SolverSubmissionWindowTooShort
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers import CaptchaAISolver
+from problem_solvers.human_emulator.tasks.base import _Solver
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 
@@ -32,7 +32,7 @@ class SubmissionWindowTests(unittest.TestCase):
         api = Session([Response({'status': 0, 'request': 'ERROR_ZERO_BALANCE'})])
         solver = CaptchaAISolver('fixture', session=api, state_dir=self.root,
                                  clock=self.clock, sleep=self.clock.sleep)
-        with patch('request_gateway.human_emulator.tasks.slots.SolverSlots.claim', late_claim):
+        with patch('problem_solvers.human_emulator.tasks.slots.SolverSlots.claim', late_claim):
             with self.assertRaisesRegex(SolverError, 'solver_submission_window_too_short') as error:
                 solver.solve('https://www.upwork.com/', self.proxy)
         self.assertNotIsInstance(error.exception, SolverUnsettled)

@@ -15,8 +15,8 @@ import urllib.error
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from request_gateway.pinggy.client import PinggyClient
-from request_gateway.pinggy.entry import EntryError, PinggyEntry
+from problem_solvers.pinggy.client import PinggyClient
+from problem_solvers.pinggy.entry import EntryError, PinggyEntry
 
 NO_TOKEN = {'PINGGY_TOKEN': '', 'PINGGY_TOKEN_FILE': ''}
 
@@ -221,7 +221,7 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
                 head = f'GET http://{host}/test HTTP/1.1\r\nHost: {host}\r\n'
             if user is not None:
                 head += f'Proxy-Authorization: Basic {basic(user)}\r\n'
-            with patch('request_gateway.pinggy.proxy.public_destination',
+            with patch('problem_solvers.pinggy.proxy.public_destination',
                        new=AsyncMock(side_effect=public_destination_without_dns)):
                 writer.write((head + '\r\n').encode())
                 await writer.drain()

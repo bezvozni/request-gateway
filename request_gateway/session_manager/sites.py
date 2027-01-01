@@ -7,12 +7,8 @@ protection answers, and the provider's own check page must also load (2xx), at i
 own address or where the site redirects it within its domains.
 """
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
 
-from request_gateway.checkers.challenges import google_gate, page_challenge
-from request_gateway.session_manager.resource_http import HTTPResourceAdapter
-from request_gateway.session_manager.resources import classify_challenge, fiverr, upwork
-from request_gateway.shared.domains import under_any
+from problem_solvers.resources import fiverr, upwork
 
 
 @dataclass(frozen=True)
@@ -72,88 +68,3 @@ SITES = {site.name: site for site in (
     Site('trends', ('trends.google.com', 'google.com'), 'https://trends.google.com/trends/?geo=US',
          solvable=False),
 )}
-
-# Redirects followed from a check page, as many as the gateway follows for a client's page.
-CHECK_PAGE_REDIRECTS = 5
-
-# Google's gates (/sorry/, consent, "Sorry...") are read on these hosts.
-_GOOGLE = SITES['trends'].domains
-
-
-def classify(url, status, headers, body):
-    """The provider's own verdict on a response: None, 'challenge' or 'blocked'.
-
-    Only a protection's own signals count (Cloudflare, PerimeterX, Google's
-    gates). A bare status such as 401 or 403 is the site's answer to this URL
-    and goes to the client as a page: the gateway does not read what a site
-    means by it (Upwork's private job is a 403, for one).
-    """
-    if within(url, _GOOGLE):
-        return google_gate(url, status, body or '')
-    state = classify_challenge(url, status, headers or {}, body or '')
-    if state is None:
-        state = page_challenge(url, status, body or '')
-    return state if state in ('challenge', 'blocked') else None
-
-
-def within(url, domains):
-    try:
-        parts = urlsplit(url)
-        host = (parts.hostname or '').encode('idna').decode()
-    except (ValueError, UnicodeError, AttributeError):
-        return False
-    return (parts.scheme == 'https' and bool(host) and not parts.username and not parts.password
-            and parts.port in (None, 443)
-            and under_any(host, domains))
-
-
-class SiteAdapter(HTTPResourceAdapter):
-    """Open one URL of a site on a route; accept it when it is not a challenge or block.
-
-    No site's content is read: the gateway knows of a site only its
-    throughput and its protection. A URL where a client met a CAPTCHA is accepted
-    once the provider's classifier sees no challenge or block, whatever status the
-    site answers with. The site's check page, which the provider opens itself to
-    issue a session, must also answer 2xx. A site may send its check page on, for example
-    to the language version for the exit IP's country: redirects within the site's
-    domains are followed, and the page they lead to is the one read.
-    """
-
-    def __init__(self, site, url, *, domains, acceptance_seconds, service='auto'):
-        self.site = site
-        # The CAPTCHA service the session manager chose for this session ('auto': catalog default).
-        self.solver_service = service
-        self.check_page = url == site.check_url
-        self.answered_url = url   # where the answer being read came from
-        super().__init__(url, accept=self._accept, acceptance_seconds=acceptance_seconds,
-                         domains=domains, timeout=30)
-
-    def _answer(self, context):
-        self.answered_url = self.target_url
-        response = super()._answer(context)
-        for _ in range(CHECK_PAGE_REDIRECTS if self.check_page else 0):
-            location = response.headers.get('Location') if 300 <= response.status_code < 400 else None
-            url = urljoin(self.answered_url, location) if location else None
-            if not within(url, self.site.domains):
-                break
-            response.close()
-            self.answered_url = url
-            response = self._get(context, url)
-        return response
-
-    def _accept(self, response):
-        state = classify(self.answered_url, response.status_code, response.headers, response.text)
-        if state is not None:
-            return {'accepted': False, 'reason': state}
-        if self.check_page and not 200 <= response.status_code < 300:
-            return {'accepted': False, 'reason': 'check_page_status'}
-        return True
-
-    def managed_options(self, context):
-        options = super().managed_options(context)
-        if self.site.challenge_type != 'auto' or self.solver_service != 'auto':
-            from request_gateway.session_manager.solving import create_solver
-            options['solver'] = create_solver(self.target_url, challenge_type=self.site.challenge_type,
-                                              service=self.solver_service,
-                                              allowed_domains=(urlsplit(self.target_url).hostname,))
-        return options

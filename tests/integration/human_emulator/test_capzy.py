@@ -5,11 +5,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import request_gateway as api_module
-from request_gateway.human_emulator import catalog, workflow
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway.human_emulator.common import client_user_agent
-from request_gateway.session_manager.solving import bound
+import problem_solvers as api_module
+from problem_solvers.human_emulator import catalog, workflow
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers.human_emulator.common import client_user_agent
+from problem_solvers.solving import bound
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 CapzyFiverrSolver = bound('fiverr', 'capzy')

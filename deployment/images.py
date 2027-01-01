@@ -9,7 +9,7 @@ import json
 
 # The solver's entry has its own container: it keeps its tunnel through deploys of the
 # gateway. The route provider is a stack of its own, in its own repository (D-157).
-SERVICES = ('pinggy', 'gateway')
+SERVICES = ('gateway',)
 # Each image is named after its service, under the registry prefix ``IMAGE_REGISTRY``
 # (``ghcr.io/<owner>/request-gateway`` by default): ``.../pinggy``, ``.../gateway``.
 SERVICE_REPOS = {service: service for service in SERVICES}

@@ -8,10 +8,10 @@ import unittest
 import urllib.error
 from unittest.mock import AsyncMock, Mock
 
-from request_gateway.human_emulator.session import ManagedSession
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway import CaptchaAISolver
-from request_gateway.session_manager.solving import WORKFLOW
+from problem_solvers.human_emulator.session import ManagedSession
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers import CaptchaAISolver
+from problem_solvers.solving import WORKFLOW
 
 GRANT_URL = 'http://g1:secret@bridge.example:1234'
 

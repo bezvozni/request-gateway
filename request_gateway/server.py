@@ -58,11 +58,11 @@ from aiohttp import web
 from opentelemetry import trace
 
 from request_gateway.gateway import FetchFailed, Gateway
-from request_gateway.pinggy.client import PinggyClient
+from problem_solvers import PinggyClient
 from request_gateway.session_manager.service import SessionService, SessionUnavailable
-from request_gateway.shared import jsonlog
-from request_gateway.shared.aio import on_sigterm
-from request_gateway.shared.env import tcp_port
+from problem_solvers.shared import jsonlog
+from problem_solvers.shared.aio import on_sigterm
+from problem_solvers.shared.env import tcp_port
 
 HOST, PORT = '127.0.0.1', 18890
 # A container listens on all its interfaces (REQUEST_GATEWAY_HOST=0.0.0.0); compose

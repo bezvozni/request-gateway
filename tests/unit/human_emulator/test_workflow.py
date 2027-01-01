@@ -5,11 +5,11 @@ import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from request_gateway import create_solver, session_domains, solver_credentials_present
-from request_gateway.human_emulator.session import ManagedSession
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway import CaptchaAISolver, ImpulseSolver
-from request_gateway.session_manager.solving import WORKFLOW
+from problem_solvers import create_solver, session_domains, solver_credentials_present
+from problem_solvers.human_emulator.session import ManagedSession
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers import CaptchaAISolver, ImpulseSolver
+from problem_solvers.solving import WORKFLOW
 
 from tests.unit.human_emulator.test_session import GRANT_URL, fake_grants, http_for, route, solver
 
@@ -19,7 +19,7 @@ class SelectionTests(unittest.TestCase):
         # Registration-order defaults: the live service-defaults.json is an operator choice.
         import tempfile
         from pathlib import Path
-        from request_gateway.human_emulator import catalog
+        from problem_solvers.human_emulator import catalog
         defaults = patch.object(catalog, 'SERVICE_DEFAULTS', Path(tempfile.gettempdir()) / 'no-service-defaults.json')
         defaults.start()
         self.addCleanup(defaults.stop)
@@ -29,7 +29,7 @@ class SelectionTests(unittest.TestCase):
                 ('upwork', CaptchaAISolver, 'captcha_ai'),
                 ('https://www.fiverr.com/search', ImpulseSolver, 'the_impulse')):
             with self.subTest(target=target), patch(
-                    'request_gateway.human_emulator.workflow.credentials.load', return_value='fixture') as load:
+                    'problem_solvers.human_emulator.workflow.credentials.load', return_value='fixture') as load:
                 result = create_solver(target, session=Mock())
                 self.assertIs(type(result), implementation)
                 load.assert_called_once_with(service)
@@ -39,7 +39,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_generic_explicit_type_is_instance_scoped_and_allowlisted(self):
         original = CaptchaAISolver.domains
-        with patch('request_gateway.human_emulator.workflow.credentials.load', return_value='fixture'):
+        with patch('problem_solvers.human_emulator.workflow.credentials.load', return_value='fixture'):
             result = create_solver('https://demo.example/path', challenge_type='cloudflare',
                                    allowed_domains=['demo.example'], session=Mock())
         self.assertEqual(result.domains, ('demo.example',))
@@ -60,7 +60,7 @@ class SelectionTests(unittest.TestCase):
             ('https://user:password@www.upwork.com/', {}),
             (None, {}),
         )
-        with patch('request_gateway.human_emulator.workflow.credentials.load') as load:
+        with patch('problem_solvers.human_emulator.workflow.credentials.load') as load:
             for target, options in cases:
                 with self.subTest(target=target, options=options), self.assertRaises(SolverError):
                     create_solver(target, **options)
@@ -79,7 +79,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_configuration_presence_never_loads_credentials(self):
         with patch.dict('os.environ', {'CAPTCHAAI_API_KEY': 'fixture'}, clear=True), patch(
-                'request_gateway.human_emulator.workflow.credentials.load') as load:
+                'problem_solvers.human_emulator.workflow.credentials.load') as load:
             self.assertEqual(solver_credentials_present(), {'captcha_ai': True, 'the_impulse': False, 'capsolver': False, 'capzy': False})
             load.assert_not_called()
 
@@ -106,7 +106,7 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertTrue(any(host == item or host.endswith('.' + item) for item in granted))
         # The client's own target list is not widened: fiverr.com is a solver asset.
-        with patch('request_gateway.human_emulator.workflow.credentials.load', return_value='fixture'):
+        with patch('problem_solvers.human_emulator.workflow.credentials.load', return_value='fixture'):
             result = create_solver('https://www.fiverr.com/', allowed_domains=['www.fiverr.com'],
                                    session=Mock())
         self.assertEqual(result.domains, ('www.fiverr.com',))
@@ -217,8 +217,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 class TargetAndPlainCallbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_target_selects_key_domains_and_solver_without_consumer_mapping(self):
         value, grants = route(), fake_grants()
-        with patch('request_gateway.human_emulator.workflow.credentials.load', return_value='fixture') as load, patch(
-                'request_gateway.session_manager.solving.CaptchaAISolver.solve', return_value=
+        with patch('problem_solvers.human_emulator.workflow.credentials.load', return_value='fixture') as load, patch(
+                'problem_solvers.solving.CaptchaAISolver.solve', return_value=
                 dict(cookies={'cf_clearance': 'fixture'}, user_agent='Fixture', expires_in=120)) as submit:
             session = ManagedSession(target='https://upwork.com/', workflow=WORKFLOW, grants=grants, route=value,
                                      http=http_for(value))

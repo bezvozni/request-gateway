@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 from opentelemetry.trace import StatusCode
 
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway.session_manager.resource_session import ResourceSession, ResourceSessionError
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers.resource_session import ResourceSession, ResourceSessionError
 
 from tests.support.telemetry import spans
 from tests.unit.session_manager.test_resource_session import Clock, FakeAdapter, FakeHub
@@ -68,7 +68,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_solve_uses_the_borrowed_route_and_context_and_leaves_them(self):
         route = deepcopy(self.route)
         self.adapter.accepted = False
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed()):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed()):
             session = await self.session().open_async()
             self.assertIs(session.context, self.context)
             self.assertEqual(session.route, route)
@@ -82,7 +82,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.context['closed'])
 
     async def test_an_accepted_target_needs_no_paid_submission(self):
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed()):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed()):
             session = await self.session().open_async()
             self.assertTrue(session.status['ready'])
         self.assertFalse(self.submissions)
@@ -90,14 +90,14 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_site_without_a_solver_rejects_the_challenge_without_submitting(self):
         self.adapter.accepted = False
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed()):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed()):
             with self.assertRaisesRegex(ResourceSessionError, '^resource_target_rejected$'):
                 await self.session(solve_challenges=False).open_async()
         self.assertFalse(self.submissions)
 
     async def test_wrong_resource_challenge_does_not_submit(self):
         self.adapter.accepted, self.adapter.resource = False, 'another-resource'
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed()):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed()):
             session = self.session()
             with self.assertRaises(ResourceSessionError):
                 await session.open_async()
@@ -105,7 +105,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(session.status['ready'])
 
     async def test_expired_or_malformed_challenge_deadline_does_not_submit(self):
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed()):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed()):
             for expiry in (self.clock()-1, float('nan')):
                 with self.subTest(expiry=expiry):
                     self.adapter.accepted, self.adapter.expiry = False, expiry
@@ -115,7 +115,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_solver_output_without_target_acceptance_never_returns_ready(self):
         self.adapter.accepted = False
-        with patch('request_gateway.human_emulator.session.ManagedSession',
+        with patch('problem_solvers.human_emulator.session.ManagedSession',
                    self.managed(accept_after_solve=False)):
             session = self.session(context=None)
             with self.assertRaises(ResourceSessionError):
@@ -130,7 +130,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
         def submit():
             raise unsettled
         self.adapter.accepted = False
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed(submit)):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed(submit)):
             session = self.session()
             with self.assertRaises(SolverUnsettled) as caught:
                 await session.open_async()
@@ -145,7 +145,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
         def submit():
             self.adapter.address = '1.1.1.1'
         self.adapter.accepted = False
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed(submit)):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed(submit)):
             session = self.session()
             with self.assertRaises(ResourceSessionError):
                 await session.open_async()
@@ -158,7 +158,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
         async def submit():
             observed.append(asyncio.get_running_loop())
         self.adapter.accepted = False
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed(submit)):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed(submit)):
             session = await self.session().open_async()
             self.assertIs(session.context, self.context)
         self.assertEqual(observed, [loop])
@@ -171,7 +171,7 @@ class ResolveChallengeTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await finish.wait()
         self.adapter.accepted = False
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.managed(submit)):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.managed(submit)):
             session = self.session(context=None)
             task = asyncio.create_task(session.open_async())
             try:
@@ -213,7 +213,7 @@ class SolveTelemetryTests(unittest.IsolatedAsyncioTestCase):
 
         def submit():
             self.clock.now += 7
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.solving(submit)):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.solving(submit)):
             session = await self.session().open_async()
         self.assertEqual(session.solve, {'service': 'capzy', 'kind': 'perimeterx', 'seconds': 7.0,
                                          'outcome': 'done', 'error': None})
@@ -230,7 +230,7 @@ class SolveTelemetryTests(unittest.IsolatedAsyncioTestCase):
         def submit():
             raise SolverUnsettled('capzy_task_failed')
         session = self.session()
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.solving(submit)):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.solving(submit)):
             with self.assertRaises(Exception):
                 await session.open_async()
         self.assertEqual((session.solve['outcome'], session.solve['error']), ('failed', 'capzy_task_failed'))
@@ -248,14 +248,14 @@ class SolveTelemetryTests(unittest.IsolatedAsyncioTestCase):
                 def submit():
                     raise SolverError('capzy_task_rejected', provider_error=vendor)
                 session = self.session()
-                with patch('request_gateway.human_emulator.session.ManagedSession', self.solving(submit)):
+                with patch('problem_solvers.human_emulator.session.ManagedSession', self.solving(submit)):
                     with self.assertRaises(Exception):
                         await session.open_async()
                 self.assertEqual(session.solve['provider_error'], reported)
                 self.assertEqual(self.solve_span().attributes['gateway.captcha.provider_error'], reported)
 
     async def test_no_solve_no_report(self):
-        with patch('request_gateway.human_emulator.session.ManagedSession', self.solving()):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', self.solving()):
             session = await self.session().open_async()
         self.assertIsNone(session.solve)
 

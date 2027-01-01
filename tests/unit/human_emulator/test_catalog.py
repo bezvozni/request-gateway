@@ -5,11 +5,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-import request_gateway as api
-from request_gateway.human_emulator import catalog, workflow
-from request_gateway.human_emulator.errors import SolverError
-from request_gateway import CaptchaAISolver, ImpulseSolver
-from request_gateway.session_manager.solving import CATALOG
+import problem_solvers as api
+from problem_solvers.human_emulator import catalog, workflow
+from problem_solvers.human_emulator.errors import SolverError
+from problem_solvers import CaptchaAISolver, ImpulseSolver
+from problem_solvers.solving import CATALOG
 
 
 class CatalogTests(unittest.TestCase):

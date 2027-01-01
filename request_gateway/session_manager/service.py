@@ -26,7 +26,7 @@ route the failure is due to is kept out of the site. A route a client gets for a
 before its first check there is checked by its own warm-up, so no route reaches a
 client of a site unchecked for it.
 
-The rules are in ``policy.decide``. Sessions live in memory: after a restart of
+The rules are in ``decide``. Sessions live in memory: after a restart of
 the service clients get ``unknown_session`` and ask for a new one. A session has
 no TTL.
 
@@ -49,18 +49,22 @@ import time
 from opentelemetry import trace
 
 from request_gateway.checkers.throughput import Throughput
-from request_gateway.session_manager import policy
-from request_gateway.session_manager.errors import SessionUnavailable, error_code
-from request_gateway.session_manager.route_choice import RouteChoice, route_fault, where
+from problem_solvers import CONTINUE, SOLVE, decide
+from request_gateway.session_manager.errors import SessionUnavailable
+from problem_solvers import error_code
+from request_gateway.session_manager.route_choice import RouteChoice
+from problem_solvers import route_fault
+from request_gateway.session_manager.route_choice import where
 from request_gateway.session_manager.route_watch import ROUTES_SECONDS, SEEN_SECONDS, RouteWatch
-from request_gateway.session_manager.sites import SITES, classify, within
-from request_gateway.session_manager.solver_rotation import SOLUTION_REJECTED, SolverRotation, _solver_order
-from request_gateway.session_manager.telemetry import SessionTelemetry
-from request_gateway.shared import jsonlog
+from request_gateway.session_manager.sites import SITES
+from problem_solvers import classify, within
+from problem_solvers import SOLUTION_REJECTED, SolverRotation, solver_order
+from problem_solvers import SessionTelemetry
+from problem_solvers.shared import jsonlog
 
 # Callers and tests import these from here; they live in the parts above.
 __all__ = ('SessionService', 'SessionUnavailable', 'SESSION_HEARTBEAT_SECONDS', 'ROUTES_SECONDS',
-           'SEEN_SECONDS', '_solver_order')
+           'SEEN_SECONDS', 'solver_order')
 
 # A client's session ends this long after its holder's last renewal.
 SESSION_HEARTBEAT_SECONDS = 15
@@ -270,16 +274,16 @@ class SessionService:
         state = classify(url, status, headers, body)
         solvable = (session.site.solvable and session.service is not None
                     and not self.rotation.paused(session.site, session.service))
-        action, reason = policy.decide(state, solvable=solvable,
+        action, reason = decide(state, solvable=solvable,
                                        clean_since_vouch=session.clean_since_vouch,
                                        resolves=session.resolves, max_resolves=self.max_resolves)
         if state is not None:
             self.throughput.verdict(session.site.name, *where(session.handle), state, reason)
             self.telemetry.challenged(session.site.name, state, action)
-        if action == policy.CONTINUE:
+        if action == CONTINUE:
             session.clean_since_vouch += 1
             return {'action': 'continue', 'reason': reason}
-        if action == policy.SOLVE:
+        if action == SOLVE:
             session.resolves += 1
             solved, failure = await self._resolve(session, url)
             self.throughput.solve(session.site.name, *where(session.handle), solved is not None)

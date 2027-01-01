@@ -40,7 +40,7 @@ def dockerfiles(root=ROOT):
         paths = [path for path in root.rglob('Dockerfile*')
                  if not any(part.startswith('.') or part == 'state' for part in path.relative_to(root).parts[:-1])]
     return sorted(path for path in paths
-                  if path.name.startswith('Dockerfile') and path.name != 'Dockerfile.gateway' and path.is_file())
+                  if path.name.startswith('Dockerfile') and path.is_file())
 
 
 IMAGES = dockerfiles()
@@ -86,9 +86,11 @@ def copied(dockerfile):
         sources = [word for word in line.split() if not word.startswith('--')][:-1]
         for source in sources:
             for path in ROOT.glob(source):
-                name = path.relative_to(ROOT).as_posix()
-                if path.is_file() and in_context(name):
-                    files.add(name)
+                candidates = path.rglob('*') if path.is_dir() else (path,)
+                for candidate in candidates:
+                    name = candidate.relative_to(ROOT).as_posix()
+                    if candidate.is_file() and in_context(name):
+                        files.add(name)
     return files
 
 
@@ -129,18 +131,21 @@ class ImageTests(unittest.TestCase):
                 self.assertIn('COPY vendor/ /tmp/vendor/\n', text)
                 self.assertIn('--no-index --no-deps --find-links /tmp/vendor -r /tmp/requirements-provider.txt', text)
 
-    def test_every_image_that_runs_shared_code_copies_all_of_shared(self):
-        shared = {path.relative_to(ROOT).as_posix() for path in (ROOT / 'request_gateway' / 'shared').glob('*.py')}
-        for dockerfile in IMAGES:
-            with self.subTest(image=dockerfile.relative_to(ROOT).as_posix()):
-                self.assertLessEqual(shared, copied(dockerfile))
+    def test_gateway_image_installs_the_pinned_external_solver_wheel(self):
+        files = copied(ROOT / 'Dockerfile.gateway')
+        self.assertIn('ci/requirements-solvers.txt', files)
+        wheels = list((ROOT / 'vendor').glob('problem_solvers-*.whl'))
+        self.assertEqual(len(wheels), 1)
+        self.assertIn(wheels[0].relative_to(ROOT).as_posix(), files)
+        text = (ROOT / 'Dockerfile.gateway').read_text(encoding='utf-8')
+        self.assertIn('-r /tmp/requirements-solvers.txt', text)
 
     def test_a_missing_module_is_found(self):
         # The check itself: a file that imports a module the image does not copy.
-        files = {'request_gateway/pinggy/proxy.py'}
-        self.assertIn('request_gateway/shared/http_proxy.py',
-                      imported('request_gateway/pinggy/proxy.py') - files)
-        self.assertTrue(in_context('request_gateway/shared/domains.py'))
+        files = {'request_gateway/server.py'}
+        self.assertIn('request_gateway/session_manager/service.py',
+                      imported('request_gateway/server.py') - files)
+        self.assertTrue(in_context('request_gateway/session_manager/service.py'))
         # No test enters a context: .dockerignore keeps tests/ out as a whole.
         tests = [path.relative_to(ROOT).as_posix() for path in (ROOT / 'tests').rglob('*') if path.is_file()]
         self.assertGreater(len(tests), 40)
@@ -156,9 +161,9 @@ class ImageTests(unittest.TestCase):
         self.assertTrue(in_context('a/b/c.py', ['**', '!a']))
         self.assertFalse(in_context('a/b/c.py', ['**', '!a/*.py']))
         # Without its own allow line the shared helpers would stay out of every image.
-        without = [pattern for pattern in DOCKERIGNORE if pattern != '!request_gateway/shared/**/*.py']
+        without = [pattern for pattern in DOCKERIGNORE if pattern != '!vendor/*.whl']
         self.assertEqual(len(without), len(DOCKERIGNORE) - 1)
-        self.assertFalse(in_context('request_gateway/shared/domains.py', without))
+        self.assertFalse(in_context('vendor/problem_solvers-0.1.0-py3-none-any.whl', without))
 
     def test_only_this_checkouts_dockerfiles_are_read(self):
         names = ('Dockerfile', 'Dockerfile.gateway', 'sub/Dockerfile', 'state/Dockerfile',
@@ -169,13 +174,15 @@ class ImageTests(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text('FROM scratch\n', encoding='utf-8')
             found = [path.relative_to(root).as_posix() for path in dockerfiles(root)]
-            self.assertEqual(found, ['Dockerfile', 'sub/Dockerfile'])     # no git: dot folders skipped
+            # no git: dot folders skipped
+            self.assertEqual(found, ['Dockerfile', 'Dockerfile.gateway', 'sub/Dockerfile'])
             if shutil.which('git') is None:
                 self.skipTest('git is not installed')
             for command in (['git', 'init', '-q'], ['git', 'add', 'Dockerfile', 'Dockerfile.gateway']):
                 subprocess.run(command, cwd=root, capture_output=True, check=True, timeout=60)
             found = [path.relative_to(root).as_posix() for path in dockerfiles(root)]
-            self.assertEqual(found, ['Dockerfile'])                       # git: only what it tracks
+            # git: only what it tracks
+            self.assertEqual(found, ['Dockerfile', 'Dockerfile.gateway'])
 
 
 if __name__ == '__main__':

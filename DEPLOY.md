@@ -12,7 +12,7 @@ needs Engine 25.
 
 **The route provider comes first.** The routes come from another stack,
 `bezvozni/route-provider`, deployed from its own repository (D-157). It creates the Docker network
-`ROUTES_NETWORK` (default `route-provider`), which `gateway` and `pinggy` join to reach it as
+`ROUTES_NETWORK` (default `route-provider`), which `gateway` joins to reach it as
 `routes`. Without that network Compose starts nothing here and says which one it did not find.
 With the provider stopped, this stack runs and answers `503` until it is back.
 
@@ -52,8 +52,7 @@ A refusal exits with code 2 before anything is touched.
 **One stack per host.** `deploy.py` always manages the compose project
 `request-gateway`. A second checkout run the same way would recreate the first stack's
 containers and share its volumes. A second stack on one host needs its own project name
-(`docker compose -p <name>`) and its own host ports (`GATEWAY_PORT`,
-`PINGGY_API_PORT`), and `deploy.py` cannot manage it: use plain compose
+(`docker compose -p <name>`) and its own host ports (`GATEWAY_PORT`), and `deploy.py` cannot manage it: use plain compose
 for it.
 
 Edit `.env` as needed (every setting has a working default):
@@ -62,12 +61,10 @@ Edit `.env` as needed (every setting has a working default):
   `CAPSOLVER_API_KEY`, `CAPZY_API_KEY`, `THE_IMPULSE_API_KEY`). Instead of a value,
   `<NAME>_FILE` may name a secret file mounted into the container (a Docker secret, for
   example); the key is read in place. `compose.yaml` mounts no such file itself.
-- **The solver's entry.** A Pinggy Pro token (`PINGGY_TOKEN`, or `PINGGY_TOKEN_FILE`). Only
-  the `pinggy` service reads it. Pro gives a tunnel with no time limit and a persistent
-  TCP port; there is no free fallback. Without a token the entry stays off and grants
-  answer `503 external_bridge_unavailable`, so leave it empty if you use no solver.
-- **Ports.** If the default host ports are taken, set others (`GATEWAY_PORT`,
-  `PINGGY_API_PORT`). If the route provider's API is published on another port than `18889`, set
+- **The solver's entry.** Run the separate problem-solvers Pinggy stack on the same
+  route-provider network. Set `PINGGY_URL=http://solver-pinggy:18886`. Configure its Pro
+  token and state there. This gateway deploy never starts or restarts that stack.
+- **Ports.** If the default host ports are taken, set others (`GATEWAY_PORT`). If the route provider's API is published on another port than `18889`, set
   `HUB_API_PORT` to it, so that `deploy.py status` can count the routes.
 
 **Images.** Each image is `IMAGE_REGISTRY/<service>`. The images in the default registry
@@ -125,7 +122,7 @@ python -X utf8 -B deploy.py deploy
 # A given release tag or commit image
 python -X utf8 -B deploy.py deploy --release sha-<commit>
 
-# Only some services, e.g. the gateway, leaving pinggy running
+# Only the gateway; leave external stacks and old orphans untouched
 python -X utf8 -B deploy.py deploy --only gateway
 
 # Build locally instead of pulling (needed when you cannot pull from IMAGE_REGISTRY)
@@ -159,7 +156,7 @@ What `deploy.py` guarantees:
   those images.
 - It shows drift between that record and the running containers before it changes
   anything.
-- It starts `pinggy`, then `gateway`. It neither touches the route provider nor waits for it.
+- It starts `gateway`. It manages neither the route-provider stack nor the solver stack.
 - If a deploy fails, it rolls back by itself: the services it replaced go back to their
   previous images, a service it had not reached yet stays as it was.
 - `deploy --only <services>` touches those services and no others, with `--force` and in
@@ -201,11 +198,10 @@ Up to commit `a167554` this stack ran the route provider and the VPN containers 
 in the provider's repository (`DEPLOY.md`, section 6), with its rollback. What matters here:
 
 - Its stack starts before this one is deployed, and both can keep the old volumes and ports.
-- Deploy `--only gateway pinggy`. The stopped `routes`, provider and `tor` containers then stay for
+- Deploy `--only gateway`. The stopped `routes`, provider and `tor` containers then stay for
   a rollback. **A deploy without `--only`, or `rollback`, removes them** as containers this
   `compose.yaml` does not name; their volumes stay.
-- To go back, run `deploy.py` of the old checkout: `rollback` here returns the images of `gateway`
-  and `pinggy`, not the provider's containers.
+- To go back, run `deploy.py` of the old checkout: `rollback` here returns the gateway image, not external provider or Pinggy containers.
 
 ## 5. Versions
 
@@ -238,3 +234,22 @@ port is the edge's `GATEWAY_PORT`.
 - Secrets (`.env`) stay on the host. They never go into Git or into an image.
 - Every container runs as an unprivileged user with `read_only: true`, `cap_drop: [ALL]`
   and `no-new-privileges:true`.
+
+## Solver extraction transition (D-159)
+
+Code migration does not switch production. Before an explicitly authorized rollout:
+
+1. Confirm the solver wheel hash, its independent checks, gateway contract checks and
+   the published solver image digest. Keep the unchanged provider client pin.
+2. Prepare a separate solver Compose project and private state location. Preserve existing
+   paid-task journals and grant lifetime; do not copy, replay or rewrite unknown tasks.
+3. Drain affected sessions under an operational plan before stopping the old Pinggy
+   owner. Never run competing owners of the same tunnel token or task journal.
+4. Start the new Pinggy stack on `ROUTES_NETWORK`, verify its status and isolated grant
+   behavior, then switch gateway to the matching image and `PINGGY_URL`.
+5. Preserve old gateway/Pinggy image digests and private state for rollback. Rollback
+   restores the old owners only after the replacement owners have stopped cleanly.
+
+Only a complete deploy removes old orphan containers. A partial gateway deploy leaves
+orphans untouched; explicitly account for the old Pinggy container during transition.
+No command in this document authorizes performing that production transition now.

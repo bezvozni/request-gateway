@@ -9,7 +9,7 @@ from unittest.mock import patch
 from aiohttp.test_utils import TestClient, TestServer
 
 from request_gateway.server import build_app
-from request_gateway.human_emulator import credentials
+from problem_solvers.human_emulator import credentials
 
 
 class SecretFileTests(unittest.TestCase):
@@ -81,11 +81,11 @@ class RouteSourceTests(unittest.IsolatedAsyncioTestCase):
 class SolverStateDirTests(unittest.TestCase):
     def test_state_dir_env_routes_all_solvers_and_preserves_pending_records(self):
         import json
-        from request_gateway.human_emulator.tasks.base import default_state_dir
-        from request_gateway.human_emulator.solvers.capsolver import CapSolverClient
-        from request_gateway.human_emulator.solvers.captcha_ai import CaptchaAIClient
-        from request_gateway.human_emulator.solvers.capzy import CapzyClient
-        from request_gateway.human_emulator.solvers.the_impulse import ImpulseClient
+        from problem_solvers.human_emulator.tasks.base import default_state_dir
+        from problem_solvers.human_emulator.solvers.capsolver import CapSolverClient
+        from problem_solvers.human_emulator.solvers.captcha_ai import CaptchaAIClient
+        from problem_solvers.human_emulator.solvers.capzy import CapzyClient
+        from problem_solvers.human_emulator.solvers.the_impulse import ImpulseClient
 
         class DummySession:
             trust_env = False
@@ -121,12 +121,12 @@ class SolverStateDirTests(unittest.TestCase):
 
 class GatewayWritableStateTests(unittest.TestCase):
     def test_state_dir_env_redirects_all_solver_journals_into_mounted_state_volume(self):
-        from request_gateway.human_emulator.tasks.base import default_state_dir
-        from request_gateway.session_manager.solving import bound
+        from problem_solvers.human_emulator.tasks.base import default_state_dir
+        from problem_solvers.solving import bound
         CapSolverUpworkSolver = bound('upwork', 'capsolver')
-        from request_gateway.session_manager.solving import CaptchaAISolver
+        from problem_solvers.solving import CaptchaAISolver
         CapzyFiverrSolver = bound('fiverr', 'capzy')
-        from request_gateway.session_manager.solving import ImpulseSolver
+        from problem_solvers.solving import ImpulseSolver
 
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop('REQUEST_GATEWAY_STATE_DIR', None)

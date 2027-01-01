@@ -7,8 +7,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from request_gateway.human_emulator.errors import SolverUnsettled
-from request_gateway import CaptchaAISolver
+from problem_solvers.human_emulator.errors import SolverUnsettled
+from problem_solvers import CaptchaAISolver
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 

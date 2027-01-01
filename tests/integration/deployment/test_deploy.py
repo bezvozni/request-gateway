@@ -1,6 +1,8 @@
 """Tests for deploy.py and the deployment package: immutable release tracking, failure
 recovery, the gateway replaced beside its old container behind the edge, the route provider
-left alone, and the CLI run by its path."""
+left alone, and the CLI run by its path.
+D-159: preserve the public dependency boundary and isolated deploy/rollback coverage.
+"""
 from __future__ import annotations
 
 import io
@@ -33,6 +35,23 @@ def _fake_release(tag: str, suffix: str) -> dict[str, dict]:
             'container_id': f'{svc[:4]}{suffix * 8}'[:12],
         }
     return images
+
+
+class MultiServiceDeployTests(unittest.TestCase):
+    """Generic deploy regressions retain two fake services; production now owns gateway only."""
+
+    def setUp(self):
+        import deployment.images as images
+        import deployment.manager as manager
+        import deployment.system as system
+        for module in (deploy, images, manager, system):
+            for name, value in (('SERVICES', ('pinggy', 'gateway')),
+                                ('SERVICE_REPOS', {'pinggy': 'pinggy', 'gateway': 'gateway'}),
+                                ('START_ORDER', ('pinggy', 'gateway'))):
+                if hasattr(module, name):
+                    item = patch.object(module, name, value)
+                    item.start()
+                    self.addCleanup(item.stop)
 
 
 class FakeDeploySystem:
@@ -208,7 +227,7 @@ class FakeDeploySystem:
         return 404, None
 
 
-class DeployManagerTests(unittest.TestCase):
+class DeployManagerTests(MultiServiceDeployTests):
     """A deploy records exact images, shows drift and rolls back by itself (D-132)."""
 
     def test_records_immutable_digests_and_previous_release_and_rollback_pins_exact_digests(self):
@@ -440,11 +459,12 @@ class DeployManagerTests(unittest.TestCase):
                              {svc: v1[svc]['ref'] for svc in deploy.SERVICES})
 
 
-class PartialDeployTests(unittest.TestCase):
+class PartialDeployTests(MultiServiceDeployTests):
     """``--only`` touches the selected services and no others: with ``--force``, when Compose
     fails halfway and in the automatic rollback (D-132)."""
 
     def setUp(self):
+        super().setUp()
         self.v1 = _fake_release('gw-1', '1')
         self.v2 = _fake_release('gw-2', '2')
         tmp = tempfile.TemporaryDirectory()
@@ -539,18 +559,19 @@ class PartialDeployTests(unittest.TestCase):
     def test_the_stack_joins_the_route_provider_and_depends_on_no_service(self):
         # Compose recreates or starts a dependency beside the selected service.
         stack = yaml.safe_load((Path(deploy.__file__).resolve().parent / 'compose.yaml').read_text(encoding='utf-8'))
-        self.assertEqual(set(stack['services']), {*deploy.SERVICES, deploy.EDGE})
+        self.assertEqual(set(stack['services']), {'gateway', deploy.EDGE})
         self.assertEqual([name for name, service in stack['services'].items() if service.get('depends_on')], [])
         self.assertIs(stack['networks']['routes-net']['external'], True)
-        for service in deploy.SERVICES:
+        for service in ('gateway',):
             self.assertIn('routes-net', stack['services'][service]['networks'])
 
 
-class BlueGreenGatewayTests(unittest.TestCase):
+class BlueGreenGatewayTests(MultiServiceDeployTests):
     """Behind the edge a new gateway starts beside the old one, which then finishes its work
     (D-022)."""
 
     def setUp(self):
+        super().setUp()
         self.v1 = _fake_release('gw-1', '1')
         self.v2 = _fake_release('gw-2', '2')
         tmp = tempfile.TemporaryDirectory()
@@ -625,10 +646,11 @@ class BlueGreenGatewayTests(unittest.TestCase):
         self.assertEqual(res['current']['images']['gateway']['ref'], self.v2['gateway']['ref'])
 
 
-class DeployCommandTests(unittest.TestCase):
+class DeployCommandTests(MultiServiceDeployTests):
     """The docker commands behind the blue-green steps."""
 
     def setUp(self):
+        super().setUp()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.sys = deploy.DeploySystem(root=Path(tmp.name))
@@ -760,6 +782,7 @@ class PrivateFolderTests(unittest.TestCase):
     .env, and the deploy's record and override go there too."""
 
     def setUp(self):
+        super().setUp()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / 'checkout'
@@ -813,3 +836,21 @@ class PrivateFolderTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GatewayOnlyDeployTests(unittest.TestCase):
+    """D-159: removing Pinggy must preserve orphan cleanup in a full blue-green deploy."""
+
+    def test_full_and_partial_deploy_keep_their_orphan_boundary(self):
+        self.assertEqual(deploy.SERVICES, ('gateway',))
+        for selected, expected in ((None, set()), (('gateway',), {'neighbour'})):
+            with self.subTest(selected=selected), tempfile.TemporaryDirectory() as folder:
+                initial = _fake_release('gw-1', '1')
+                target = _fake_release('gw-2', '2')
+                system = FakeDeploySystem(Path(folder), initial)
+                system.register_release('gw-2', target)
+                system.edge_running = True
+                manager = deploy.DeployManager(system=system, logger=lambda _: None)
+                manager.deploy(release='gw-2', services=selected, poll_interval=0.1)
+                self.assertEqual(system.orphans, expected)
+                self.assertEqual(list(system.gateway_containers), ['gw-new-1'])

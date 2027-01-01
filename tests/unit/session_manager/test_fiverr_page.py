@@ -8,8 +8,8 @@ D-158: response shapes use original synthetic publication fixtures.
 """
 import unittest
 
-from request_gateway.session_manager.resources import fiverr
-from request_gateway.session_manager.sites import classify
+from problem_solvers.resources import fiverr
+from problem_solvers import classify
 
 from tests.support import FIXTURES
 

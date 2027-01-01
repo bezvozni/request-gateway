@@ -10,8 +10,8 @@ import unittest
 
 import requests
 
-from request_gateway.human_emulator.errors import SolverUnsettled
-from request_gateway import CaptchaAISolver, ImpulseSolver
+from problem_solvers.human_emulator.errors import SolverUnsettled
+from problem_solvers import CaptchaAISolver, ImpulseSolver
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 

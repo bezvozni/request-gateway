@@ -7,8 +7,8 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from request_gateway.session_manager.resource_session import ResourceSession, ResourceSessionError
-from request_gateway.human_emulator.errors import SolverUnsettled
+from problem_solvers.resource_session import ResourceSession, ResourceSessionError
+from problem_solvers.human_emulator.errors import SolverUnsettled
 
 
 class Clock:
@@ -319,7 +319,7 @@ class ResourceSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.attempted, self.ready = True, True
                 submissions.append(target)
                 adapter.accepted = True
-        with patch('request_gateway.human_emulator.session.ManagedSession', Managed):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', Managed):
             session = await self.session(solve_challenges=True).open_async()
             self.assertTrue(session.status['ready'])
             self.assertLessEqual(session.status['expires_at'], 1040)
@@ -350,7 +350,7 @@ class ResourceSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.attempted = True
                 submissions.append(target)
                 raise unsettled
-        with patch('request_gateway.human_emulator.session.ManagedSession', Managed):
+        with patch('problem_solvers.human_emulator.session.ManagedSession', Managed):
             session = self.session(solve_challenges=True)
             with self.assertRaises(SolverUnsettled) as caught:
                 await session.open_async()

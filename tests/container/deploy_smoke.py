@@ -11,9 +11,11 @@ key or site is involved.
 
 It checks by container id which services a deploy replaced: a start without the route
 provider's network, which moves nothing, a partial deploy, ``--force``,
-a start that fails halfway with its automatic rollback, a gateway that never gets healthy,
+a gateway that fails to start or never gets healthy while the old one keeps serving,
 a full deploy, which removes the provider's containers an older release left in the
 project, and a rollback.
+
+D-159: preserve the public dependency boundary and isolated deploy/rollback coverage.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -78,12 +80,12 @@ class Stack:
         settings = {**PORTS, 'IMAGE_REGISTRY': self.registry, 'ROUTES_NETWORK': self.network,
                     'OTEL_SDK_DISABLED': 'true'}
         (private / '.env').write_text(''.join(f'{k}={v}\n' for k, v in settings.items()), encoding='utf-8')
-        self.system = DeploySystem(project=self.name, private_dir=private)
+        self.system = DeploySystem(project=self.name, private_dir=private, hub_api='http://127.0.0.1:1')
         self.manager = DeployManager(self.system, logger=lambda line: print('   ', line, flush=True))
 
     def images(self):
         jobs = [(service, tag, {}) for service in SERVICES for tag in ('v1', 'v2')]
-        jobs += [('gateway', 'sick', {'healthy': False}), ('pinggy', 'broken', {'starts': False})]
+        jobs += [('gateway', 'sick', {'healthy': False}), ('gateway', 'broken', {'starts': False})]
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(lambda job: build(self.registry, job[0], job[1], **job[2]), jobs))
 
@@ -145,25 +147,18 @@ def main():
             docker('run', '-d', '--name', neighbour, '--label', f'com.docker.compose.project={stack.name}',
                    '--label', 'com.docker.compose.service=neighbour', '--label', 'com.docker.compose.oneoff=False',
                    '--label', 'com.docker.compose.config-hash=0',
-                   f'{stack.registry}/pinggy:v1')
+                   f'{stack.registry}/gateway:v1')
 
             def neighbour_runs():
                 return docker('inspect', '-f', '{{.State.Running}}', neighbour, check=False) == 'true'
 
             stack.expect('only gateway', {'gateway'}, lambda: stack.deploy('v2', 'gateway'))
-            stack.expect('only pinggy', {'pinggy'}, lambda: stack.deploy('v2', 'pinggy'))
-            stack.expect('only pinggy, forced', {'pinggy'}, lambda: stack.deploy('v2', 'pinggy', force=True))
-            stack.expect('nothing to do', (), lambda: stack.deploy('v2', 'pinggy'))
+            stack.expect('only gateway, forced', {'gateway'}, lambda: stack.deploy('v2', 'gateway', force=True))
+            stack.expect('nothing to do', (), lambda: stack.deploy('v2', 'gateway'))
             before, gateway = stack.manager.load_state(), stack.containers()['gateway']
-            print('a start that fails, and its rollback...', flush=True)
-            try:
-                stack.deploy('broken', 'pinggy')
-            except DeployError as error:
-                assert 'rolled back' in str(error), error
-            else:
-                raise AssertionError('a broken pinggy was deployed')
-            assert stack.containers()['gateway'] == gateway, 'the rollback reached the gateway'
-            assert stack.release_of('pinggy')[1] == 'v2', 'pinggy did not go back'
+            stack.expect('a gateway that cannot start', (), lambda: stack.deploy('broken', 'gateway'),
+                         error='rolled back to previous immutable images')
+            assert stack.containers()['gateway'] == gateway, 'a failed start replaced the old gateway'
             assert stack.manager.load_state() == before, 'a failed deploy changed the record'
             stack.expect('a gateway that never gets healthy', (), lambda: stack.deploy('sick', 'gateway', timeout=5.0),
                          error='the old gateway keeps serving')
@@ -172,7 +167,7 @@ def main():
             assert not neighbour_runs(), 'a full deploy left an orphan'
             stack.expect('rollback', SERVICES,
                          lambda: stack.manager.rollback(health_timeout=60.0, gateway_grace=10))
-            assert docker('network', 'inspect', '-f', '{{len .Containers}}', stack.network) == '2'
+            assert docker('network', 'inspect', '-f', '{{len .Containers}}', stack.network) == '1'
         finally:
             stack.remove()
     print('deploy smoke ok')

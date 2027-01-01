@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from request_gateway import CaptchaAISolver, ImpulseSolver, SolverUnsettled, SolverAttemptUnresolved
+from problem_solvers import CaptchaAISolver, ImpulseSolver, SolverUnsettled, SolverAttemptUnresolved
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 
