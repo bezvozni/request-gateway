@@ -419,6 +419,19 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session['route'], 'route-2')
         self.assertEqual(self.world.asked, [(), ('route-1',), ('route-1',)])
 
+    async def test_a_route_that_fails_its_check_is_set_aside_not_burned(self):
+        """A check the gateway cannot finish sets the route aside briefly, not burned (D-160)."""
+        for code in ('resource_adapter_observe_ip_failed', 'resource_adapter_validate_failed'):
+            with self.subTest(code=code):
+                world = World()
+                service = service_for(world)
+                world.outcomes = [code, 'ok']
+                session = await service.create('freelancehunt')
+                self.assertEqual(session['route'], 'route-2')
+                self.assertEqual(service.routes.excluded(FH), ('route-1',))
+                world.now += service.routes.check_retry_seconds + 1
+                self.assertEqual(service.routes.excluded(FH), ())
+
     async def test_a_resolve_out_of_time_replaces_without_burning_the_route(self):
         session = await self.issue()
         await self.report(session, FH_PAGE)

@@ -51,7 +51,7 @@ from opentelemetry import trace
 from request_gateway.checkers.throughput import Throughput
 from request_gateway.session_manager import policy
 from request_gateway.session_manager.errors import SessionUnavailable, error_code
-from request_gateway.session_manager.route_choice import RouteChoice, route_fault, where
+from request_gateway.session_manager.route_choice import RouteChoice, check_failed, route_fault, where
 from request_gateway.session_manager.route_watch import ROUTES_SECONDS, SEEN_SECONDS, RouteWatch
 from request_gateway.session_manager.sites import SITES, classify, within
 from request_gateway.session_manager.solver_rotation import SOLUTION_REJECTED, SolverRotation, _solver_order
@@ -105,9 +105,9 @@ class _Session:
 
 class SessionService:
     def __init__(self, hub=None, *, grants=None, make_handle=None, sites=None, ttl_seconds=900,
-                 burn_seconds=1800, max_resolves=1, issue_attempts=3, wall_clock=time.time,
-                 solver_order=None, solver_failures_to_switch=2, solver_cooldown_seconds=1800,
-                 telemetry=None):
+                 burn_seconds=1800, check_retry_seconds=60, max_resolves=1, issue_attempts=3,
+                 wall_clock=time.time, solver_order=None, solver_failures_to_switch=2,
+                 solver_cooldown_seconds=1800, telemetry=None):
         # The solver's way into a route: the pinggy service's client, which the
         # gateway gives. Without it a session's CAPTCHA cannot be solved.
         self.grants = grants
@@ -124,7 +124,8 @@ class SessionService:
         self.max_resolves, self.issue_attempts = max_resolves, issue_attempts
         self.wall_clock = wall_clock
         self.sessions = {}
-        self.routes = RouteChoice(hub, burn_seconds=burn_seconds, wall_clock=wall_clock)
+        self.routes = RouteChoice(hub, burn_seconds=burn_seconds, check_retry_seconds=check_retry_seconds,
+                                  wall_clock=wall_clock)
         self.rotation = SolverRotation(solver_order, failures_to_switch=solver_failures_to_switch,
                                        cooldown_seconds=solver_cooldown_seconds, wall_clock=wall_clock)
         self.watch = RouteWatch(hub, wall_clock=wall_clock)
@@ -210,8 +211,11 @@ class SessionService:
                 self.rotation.outcome(site, service, error)
                 self.throughput.open_failed(site.name, route['id'], route.get('exit_ip'))
                 # Without a solve every challenged route fails: that is not the route's fault.
-                if service and route_fault(error):
-                    self.routes.burn(site, route['id'])
+                if service:
+                    if route_fault(error):
+                        self.routes.burn(site, route['id'])
+                    elif check_failed(error):
+                        self.routes.set_aside(site, route['id'])
                 raise
             span.set_attribute('gateway.outcome', 'done')
         self._count_solve(site, handle)

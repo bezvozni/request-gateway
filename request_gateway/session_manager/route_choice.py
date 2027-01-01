@@ -16,10 +16,17 @@ from request_gateway.session_manager.errors import SessionUnavailable, error_cod
 from request_gateway.shared import http_json
 
 # Failures that say nothing about the route: the session's time ran out, the
-# external entry or the solver's grant failed, or the solver service itself failed.
-# The route is not kept out for these.
+# external entry or the solver's grant failed, the solver service itself failed,
+# or the gateway could not finish its own check through the provider's proxy
+# (for example while the provider restarts). The route is not kept out for the
+# full burn period for these.
 _NOT_ROUTE_FAULT = ('_too_short', 'session_expired', 'route_expired', 'external', 'grant',
-                    'solver_', 'captchaai_', 'capsolver_', 'capzy_', 'impulse_')
+                    'solver_', 'captchaai_', 'capsolver_', 'capzy_', 'impulse_',
+                    'resource_adapter_observe_ip_failed', 'resource_adapter_validate_failed')
+# Of those, the gateway's own checks that it could not finish: the route is set
+# aside briefly instead of burned (D-160), because it says nothing about the exit
+# IP being rejected.
+_CHECK_FAILED = frozenset(('resource_adapter_observe_ip_failed', 'resource_adapter_validate_failed'))
 # A CAPTCHA service's own word that the exit IP is banned or blacklisted for the
 # site: that is the route's fault, so the route is kept out.
 _ROUTE_ERRORS = frozenset(('ERROR_PROXY_BANNED', 'ip_blacklisted'))
@@ -31,6 +38,11 @@ def route_fault(error):
         return True
     code = error_code(error)
     return not any(part in code for part in _NOT_ROUTE_FAULT)
+
+
+def check_failed(error):
+    """Whether the gateway's own check of a route could not finish (D-160)."""
+    return error_code(error) in _CHECK_FAILED
 
 
 def where(handle):
@@ -55,8 +67,9 @@ class RouteChoice:
     ``sessions`` are the live sessions (objects with ``site`` and ``handle``); a route
     being opened is registered under a token until ``done``."""
 
-    def __init__(self, hub, *, burn_seconds=1800, wall_clock=time.time):
+    def __init__(self, hub, *, burn_seconds=1800, check_retry_seconds=60, wall_clock=time.time):
         self.hub, self.burn_seconds, self.wall_clock = hub, burn_seconds, wall_clock
+        self.check_retry_seconds = check_retry_seconds
         self.burned = {}      # (site, route id) -> until
         self.opening = {}     # token -> (site, route id, exit IP) of a session being opened
         self.site_locks = {}  # site -> lock around choosing a route for it
@@ -64,6 +77,13 @@ class RouteChoice:
     def burn(self, site, route_id):
         if route_id:
             self.burned[(site.name, route_id)] = self.wall_clock() + self.burn_seconds
+
+    def set_aside(self, site, route_id):
+        """Keep a route out briefly after a check the gateway could not finish (D-160):
+        not the full burn period, and never shorter than what is already set."""
+        if route_id:
+            key = (site.name, route_id)
+            self.burned[key] = max(self.burned.get(key, 0), self.wall_clock() + self.check_retry_seconds)
 
     def rest(self, site, route_id, until):
         """Keep a route out of the site's new sessions until ``until`` (the gateway's pacing)."""
