@@ -587,7 +587,7 @@ class GatewayPacingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_upworks_ip_block_replaces_the_session_and_burns_the_route(self):
         # Upwork refuses the exit IP itself; another route may be let in.
-        blocked = (FIXTURES / 'upwork-blocked-403.html').read_text(encoding='utf-8')
+        blocked = (FIXTURES / 'upwork-blocked-synthetic.html').read_text(encoding='utf-8')
         self.pages.answers = [(403, blocked, HTML), (200, '<html>job</html>', HTML)]
         page = await self.gateway.fetch(UPWORK_URL)
         self.assertEqual((page['status'], page['replaced']), (200, True))

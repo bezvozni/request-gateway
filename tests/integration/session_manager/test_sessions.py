@@ -31,7 +31,7 @@ FH_PAGE = ('<!DOCTYPE html><html><head><title>Freelancehunt</title></head><body>
            "var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js'</script></body></html>")
 CF_BLOCK = ('<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>'
             '<div id="cf-error-details"><h1>Sorry, you have been blocked</h1></div></body></html>')
-GOOGLE_SORRY = (FIXTURES / 'google-sorry-403.html').read_text(encoding='utf-8')
+GOOGLE_SORRY = (FIXTURES / 'google-unusual-traffic-synthetic.html').read_text(encoding='utf-8')
 
 
 class World:

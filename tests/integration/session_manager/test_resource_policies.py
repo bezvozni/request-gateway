@@ -1,4 +1,6 @@
-"""Pure resource knowledge from retained Upwork/Fiverr response contracts."""
+"""Pure resource knowledge from retained Upwork/Fiverr response contracts.
+D-158: response shapes use original synthetic publication fixtures.
+"""
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -91,8 +93,8 @@ class ResourcePolicyTests(unittest.TestCase):
         self.assertEqual(upwork.classify(403, {}, '<title>Access denied</title>'), 'blocked')
 
     def test_upwork_ip_country_block_is_a_block_not_a_paid_challenge(self):
-        # The page as it came on a Tor exit, scripts and styles left out.
-        body = (FIXTURES / 'upwork-blocked-403.html').read_text(encoding='utf-8')
+        # Synthetic hard-block response shape; no captured scripts, styles or identifiers.
+        body = (FIXTURES / 'upwork-blocked-synthetic.html').read_text(encoding='utf-8')
         self.assertEqual(upwork.classify(403, {}, body), 'blocked')
         # Even if Cloudflare also marks it: nothing there for a solver.
         self.assertEqual(upwork.classify(403, {'cf-mitigated': 'challenge'}, body), 'blocked')

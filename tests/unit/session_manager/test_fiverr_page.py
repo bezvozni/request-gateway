@@ -3,8 +3,9 @@
 The session service reads a page with no body limit of its own, and the Fiverr
 policy scans all of it. The checkers' bounded adapter that also tested a 4 MiB
 body budget here ran only in tests and was removed.
+
+D-158: response shapes use original synthetic publication fixtures.
 """
-import gzip
 import unittest
 
 from request_gateway.session_manager.resources import fiverr
@@ -16,9 +17,9 @@ MIB = 1024*1024
 
 
 def category(size, tail=b''):
-    """The saved Fiverr category page, padded with a comment to ``size`` bytes, then ``tail``."""
-    fixture = FIXTURES/'fiverr-vertical-video-category.html.gz'
-    raw = gzip.decompress(fixture.read_bytes())
+    """An original synthetic category page, padded with a comment to ``size`` bytes, then ``tail``."""
+    fixture = FIXTURES/'fiverr-category-synthetic.html'
+    raw = fixture.read_bytes()
     assert size >= len(raw)+len(tail)+7
     padding = b'<!--'+b' '*(size-len(raw)-len(tail)-7)+b'-->'
     return (raw+padding+tail).decode()
