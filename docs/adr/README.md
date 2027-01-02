@@ -35,6 +35,7 @@ changed since, and its `## Verification` names the tests that guard it today.
 | [ADR-0157](0157-the-route-provider-is-another-repository.md) | Accepted | The route provider is another repository, used through its client package | `tests/integration/test_api.py`, `request_gateway/conventions.py`, `tests/integration/test_images.py`, `tests/integration/test_route_contract.py`, `tests/integration/deployment/test_deploy.py`, `tests/container/deploy_smoke.py` |
 | [ADR-0158](0158-publish-original-response-fixtures.md) | Accepted | Publish original response fixtures | `tests/unit/test_fixture_publication.py`, `tests/unit/session_manager/test_fiverr_page.py`, `tests/unit/checkers/test_challenges.py`, `tests/integration/session_manager/test_resource_policies.py` |
 | [ADR-0159](0159-consume-the-protection-sdk.md) | Accepted | Consume the protection SDK from its own package | `tests/integration/test_solver_contract.py`, `tests/integration/deployment/test_deploy.py`, `tests/integration/test_route_contract.py`, `tests/container/deploy_smoke.py` |
+| [ADR-0160](0160-a-check-that-cannot-finish-sets-a-route-aside-briefly.md) | Accepted | A check the gateway cannot finish sets a route aside briefly | `tests/integration/session_manager/test_sessions.py` |
 
 What no test covers yet is listed at the end of each record's `## Verification`.
 
