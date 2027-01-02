@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from request_gateway import CaptchaAISolver, ImpulseSolver, create_solver, human_emulator, session_domains
-from request_gateway.human_emulator import catalog, workflow
-from request_gateway.human_emulator.errors import SolverError
-from request_gateway.session_manager.resources import solver_sites
-from request_gateway.session_manager.solving import CATALOG
+from problem_solvers import CaptchaAISolver, ImpulseSolver, create_solver, human_emulator, session_domains
+from problem_solvers.human_emulator import catalog, workflow
+from problem_solvers.human_emulator.errors import SolverError
+from problem_solvers.resources import solver_sites
+from problem_solvers.solving import CATALOG
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 
@@ -49,14 +49,14 @@ class LayoutTests(unittest.TestCase):
                          ['__init__.py', 'abandoned.py', 'base.py', 'slots.py'])
         tree = ast.parse((root / 'solvers' / '__init__.py').read_text(encoding='utf-8'))
         self.assertTrue(all(isinstance(node, ast.Expr) for node in tree.body))
-        engine = importlib.import_module('request_gateway.human_emulator.solvers')
+        engine = importlib.import_module('problem_solvers.human_emulator.solvers')
         self.assertFalse(hasattr(engine, 'CaptchaAISolver'))
         self.assertFalse(hasattr(engine, 'ImpulseSolver'))
 
     def test_shared_provider_clients_are_separate_from_type_resource_bindings(self):
-        from request_gateway.human_emulator.solvers.captcha_ai import CaptchaAIClient
-        from request_gateway.human_emulator.solvers.the_impulse import ImpulseClient
-        from request_gateway.human_emulator.cloudflare.captcha_ai import CloudflareCaptchaAI
+        from problem_solvers.human_emulator.solvers.captcha_ai import CaptchaAIClient
+        from problem_solvers.human_emulator.solvers.the_impulse import ImpulseClient
+        from problem_solvers.human_emulator.cloudflare.captcha_ai import CloudflareCaptchaAI
         self.assertTrue(issubclass(CloudflareCaptchaAI, CaptchaAIClient))
         self.assertTrue(issubclass(ImpulseSolver, ImpulseClient))
         self.assertIn('_submit', CaptchaAIClient.__dict__)
@@ -114,7 +114,7 @@ class LayoutTests(unittest.TestCase):
         with patch.object(workflow.credentials, 'load', return_value='fixture'):
             solver = create_solver('custom.example', challenge_type='cloudflare',
                                    allowed_domains=('custom.example',), session=Mock())
-        self.assertEqual(type(solver).__module__, 'request_gateway.human_emulator.cloudflare.captcha_ai')
+        self.assertEqual(type(solver).__module__, 'problem_solvers.human_emulator.cloudflare.captcha_ai')
         self.assertEqual(solver.domains, ('custom.example',))
         self.assertFalse(hasattr(solver, 'resource'))
         with patch.object(workflow.credentials, 'load') as load, self.assertRaises(SolverError):

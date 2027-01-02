@@ -2,8 +2,8 @@
 import unittest
 from unittest.mock import patch
 
-from request_gateway.session_manager.resource_http import HTTPResourceAdapter, HTTPResourceError
-from request_gateway.session_manager.resource_session import ResourceSession
+from problem_solvers.resource_http import HTTPResourceAdapter, HTTPResourceError
+from problem_solvers.resource_session import ResourceSession
 
 from tests.unit.session_manager.test_resource_session import Clock, FakeAdapter, FakeHub
 
@@ -121,7 +121,7 @@ class OperationBudgetTests(unittest.IsolatedAsyncioTestCase):
             return Response('authorized' if authorized[0] else 'challenge')
 
         with patch('curl_cffi.requests.Session.get', new=get), \
-                patch('request_gateway.human_emulator.session.ManagedSession', Managed):
+                patch('problem_solvers.human_emulator.session.ManagedSession', Managed):
             session = ResourceSession('fixture-resource', adapter=adapter, hub=hub,
                     route=hub.next(domains=adapter.domains), solve_challenges=True, ttl_seconds=900,
                     clock=monotonic, wall_clock=wall)

@@ -6,8 +6,8 @@ import sys
 from types import SimpleNamespace
 import unittest
 
-from request_gateway.session_manager.resources import classify_challenge, get_resource_policy
-from request_gateway.session_manager.resources import fiverr, upwork
+from problem_solvers.resources import classify_challenge, get_resource_policy
+from problem_solvers.resources import fiverr, upwork
 
 from tests.support import FIXTURES
 
@@ -172,7 +172,7 @@ class ResourcePolicyTests(unittest.TestCase):
             self.assertIs(policy.check_response(response, lambda value: False), False)
 
     def test_default_common_and_upwork_scan_keep_the_existing_prefix_limit(self):
-        from request_gateway.session_manager.resources._common import signals
+        from problem_solvers.resources._common import signals
         text = 'a'*(2*1024*1024)+'<div id="px-captcha"></div>'
         for value in (text, text.encode()):
             with self.subTest(kind=type(value).__name__):
@@ -210,12 +210,12 @@ class ResourcePolicyTests(unittest.TestCase):
 
     def test_cold_policy_lookup_does_not_import_solver_or_credentials(self):
         script = (
-            'import sys; from request_gateway.session_manager.resources import classify_challenge, get_resource_policy; '
+            'import sys; from problem_solvers.resources import classify_challenge, get_resource_policy; '
             'assert get_resource_policy("upwork").challenge_type == "cloudflare"; '
             'assert get_resource_policy("fiverr").challenge_type == "perimeterx"; '
             'assert classify_challenge("other.example", 403, {"cf-mitigated":"challenge"}, "") == "challenge"; '
-            'assert "request_gateway.human_emulator.solvers" not in sys.modules; '
-            'assert "request_gateway.human_emulator.credentials" not in sys.modules; '
+            'assert "problem_solvers.human_emulator.solvers" not in sys.modules; '
+            'assert "problem_solvers.human_emulator.credentials" not in sys.modules; '
             'assert "curl_cffi" not in sys.modules'
         )
         result = subprocess.run([sys.executable, '-B', '-c', script], capture_output=True, text=True)

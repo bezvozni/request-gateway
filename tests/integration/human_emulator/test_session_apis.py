@@ -13,9 +13,9 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from route_provider_client import VPNHubClient
 
-from request_gateway.human_emulator.errors import SolverError
-from request_gateway.pinggy.client import PinggyClient
-from request_gateway.pinggy.entry import PinggyEntry
+from problem_solvers.human_emulator.errors import SolverError
+from problem_solvers.pinggy.client import PinggyClient
+from problem_solvers.pinggy.entry import PinggyEntry
 
 from tests.support.routes import stub_routes
 from tests.unit.human_emulator.test_session import http_for, managed, solver

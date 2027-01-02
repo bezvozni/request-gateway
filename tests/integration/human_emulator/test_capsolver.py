@@ -5,11 +5,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import request_gateway as api_module
-from request_gateway.human_emulator import workflow
-from request_gateway.human_emulator import catalog
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled, reported_provider_error
-from request_gateway.session_manager.solving import bound
+import problem_solvers as api_module
+from problem_solvers.human_emulator import workflow
+from problem_solvers.human_emulator import catalog
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled, reported_provider_error
+from problem_solvers.solving import bound
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 CapSolverUpworkSolver = bound('upwork', 'capsolver')
@@ -45,7 +45,7 @@ class CapSolverTests(unittest.TestCase):
                                 'https://api.capsolver.com/getTaskResult',
                                 'https://api.capsolver.com/getTaskResult'])
         task = api.calls[0][2]['json']['task']
-        from request_gateway.human_emulator.common import client_user_agent
+        from problem_solvers.human_emulator.common import client_user_agent
         # The solver is asked to solve as our own curl_cffi Chrome client.
         self.assertEqual(task, {'type': 'AntiCloudflareTask', 'websiteURL': 'https://www.upwork.com/jobs/~1',
                                 'proxy': 'http://fake-user:fake-password@proxy.example:8080',

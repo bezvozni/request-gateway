@@ -11,13 +11,8 @@
 # Python package sources and static data (no private state).
 !request_gateway/*.py
 !request_gateway/session_manager/**/*.py
-!request_gateway/human_emulator/**/*.py
 !request_gateway/checkers/**/*.py
 # The helpers every layer shares: every image copies them.
-!request_gateway/shared/**/*.py
 # The solver's entry: its own image, and its client in the gateway's.
-!request_gateway/pinggy/**/*.py
-!request_gateway/pinggy/Dockerfile
-!request_gateway/human_emulator/service-defaults.json
-!request_gateway/human_emulator/relationships.json
 **/state/**
+!ci/requirements-solvers.txt

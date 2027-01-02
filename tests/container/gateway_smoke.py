@@ -17,22 +17,25 @@ import uuid
 
 
 PHASE1_SCRIPT = r"""
-import json, os
+import errno, json, os
 from pathlib import Path
-from request_gateway.human_emulator.tasks.base import default_state_dir
-from request_gateway.human_emulator.solvers.capsolver import CapSolverClient
-from request_gateway.human_emulator.solvers.captcha_ai import CaptchaAIClient
+import problem_solvers
+from problem_solvers.human_emulator.tasks.base import default_state_dir
+from problem_solvers.human_emulator.solvers.capsolver import CapSolverClient
+from problem_solvers.human_emulator.solvers.captcha_ai import CaptchaAIClient
 
 assert os.geteuid() == 10001, f'expected uid 10001, got {os.geteuid()}'
 state_root = Path(os.environ['REQUEST_GATEWAY_STATE_DIR'])
 assert state_root == Path('/app/request_gateway/session_manager/state'), state_root
 
 # Rootfs code tree must remain read-only.
+code_dir = Path(problem_solvers.__file__).parent
+assert code_dir.is_dir(), code_dir
 try:
-    (Path('/app/request_gateway/human_emulator/solvers/ro-probe')).write_text('x')
+    (code_dir / 'ro-probe').write_text('x')
     raise AssertionError('rootfs unexpectedly writable')
-except OSError:
-    pass
+except OSError as error:
+    assert error.errno in (errno.EROFS, errno.EACCES), error
 
 # All 4 solver default state dirs must reside inside the writable mount.
 for svc in ('capsolver', 'captcha_ai', 'capzy', 'the_impulse'):
@@ -102,9 +105,9 @@ print('PHASE1_OK')
 PHASE2_SCRIPT = r"""
 import json, os
 from pathlib import Path
-from request_gateway.human_emulator.tasks.base import default_state_dir
-from request_gateway.human_emulator.solvers.capsolver import CapSolverClient
-from request_gateway.human_emulator.solvers.captcha_ai import CaptchaAIClient
+from problem_solvers.human_emulator.tasks.base import default_state_dir
+from problem_solvers.human_emulator.solvers.capsolver import CapSolverClient
+from problem_solvers.human_emulator.solvers.captcha_ai import CaptchaAIClient
 
 assert os.geteuid() == 10001, f'expected uid 10001, got {os.geteuid()}'
 

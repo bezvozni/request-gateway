@@ -7,8 +7,8 @@ from urllib.parse import urlsplit
 
 from opentelemetry.trace import SpanKind
 
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway import CaptchaAISolver, ImpulseSolver
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers import CaptchaAISolver, ImpulseSolver
 
 from tests.support.telemetry import spans
 
@@ -106,8 +106,8 @@ class SolverTests(unittest.TestCase):
             self.assertNotIn(secret, self.path.read_text())
 
     def test_managed_solver_can_load_observed_assets_without_expanding_target_domains(self):
-        from request_gateway.human_emulator.session import ManagedSession
-        from request_gateway.session_manager.solving import WORKFLOW
+        from problem_solvers.human_emulator.session import ManagedSession
+        from problem_solvers.solving import WORKFLOW
         from tests.unit.human_emulator.test_session import fake_grants, route as fixture_route
 
         route, grants = fixture_route(), fake_grants()

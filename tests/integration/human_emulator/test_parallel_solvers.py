@@ -10,14 +10,14 @@ import time
 import unittest
 from unittest.mock import patch
 
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway import CaptchaAISolver, ImpulseSolver
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers import CaptchaAISolver, ImpulseSolver
 
 from tests.unit.human_emulator.test_solvers import Response, Session
 
 
 def hold_slot(root, entered, finish):
-    from request_gateway.human_emulator.tasks.slots import SolverSlots
+    from problem_solvers.human_emulator.tasks.slots import SolverSlots
 
     with SolverSlots(root).claim(time.monotonic() + 5, time.monotonic, time.sleep) as path:
         path.write_text(json.dumps({'status': 'pending'}), encoding='utf-8')
@@ -55,7 +55,7 @@ class ParallelSolverTests(unittest.TestCase):
                 self.closed = True
 
         solver = ImpulseSolver('fake-key', state_dir=self.root)
-        with patch('request_gateway.human_emulator.tasks.base.requests.Session', API):
+        with patch('problem_solvers.human_emulator.tasks.base.requests.Session', API):
             with ThreadPoolExecutor(max_workers=4) as executor:
                 futures = [executor.submit(solver.solve, 'https://www.fiverr.com/',
                            f'http://worker{i}:fake-password@proxy.example:8080') for i in range(4)]
@@ -82,7 +82,7 @@ class ParallelSolverTests(unittest.TestCase):
         self.assertEqual(len(api.calls), 2)
 
     def test_captchaai_has_five_slots_and_the_impulse_keeps_four(self):
-        from request_gateway.human_emulator.tasks.slots import SolverSlots, capacity
+        from problem_solvers.human_emulator.tasks.slots import SolverSlots, capacity
 
         self.assertEqual((capacity('captcha_ai'), capacity('the_impulse')), (5, 4))
         root = self.root / 'capacity'
@@ -97,7 +97,7 @@ class ParallelSolverTests(unittest.TestCase):
         self.assertTrue((root / 'parallel' / 'slot-4.lock').exists())
 
     def test_fifth_call_waits_then_reuses_terminal_slot(self):
-        from request_gateway.human_emulator.tasks.slots import SolverSlots
+        from problem_solvers.human_emulator.tasks.slots import SolverSlots
 
         pool = SolverSlots(self.root)
         entered, release = threading.Event(), threading.Event()
@@ -122,7 +122,7 @@ class ParallelSolverTests(unittest.TestCase):
                 self.assertIn(future.result(timeout=3), paths)
 
     def test_queue_deadline_does_not_submit_or_touch_reserved_state(self):
-        from request_gateway.human_emulator.tasks.slots import SolverSlots
+        from problem_solvers.human_emulator.tasks.slots import SolverSlots
 
         pool = SolverSlots(self.root)
         api = Session()
@@ -151,7 +151,7 @@ class ParallelSolverTests(unittest.TestCase):
         self.assertEqual(len(list(self.root.glob('unknown-outcomes/*/original.json'))), 2)
 
     def test_crashed_process_releases_lock_and_pending_is_preserved_for_new_tasks(self):
-        from request_gateway.human_emulator.tasks.slots import SolverSlots
+        from problem_solvers.human_emulator.tasks.slots import SolverSlots
 
         context = multiprocessing.get_context('spawn')
         entered, finish = context.Event(), context.Event()
@@ -176,7 +176,7 @@ class ParallelSolverTests(unittest.TestCase):
             process.join(5)
 
     def test_four_processes_share_limit_and_release_slots_after_completion(self):
-        from request_gateway.human_emulator.tasks.slots import SolverSlots
+        from problem_solvers.human_emulator.tasks.slots import SolverSlots
 
         context = multiprocessing.get_context('spawn')
         finish = context.Event()
@@ -204,7 +204,7 @@ class ParallelSolverTests(unittest.TestCase):
                     process.join(5)
 
     def test_default_services_have_separate_pools(self):
-        with patch('request_gateway.human_emulator.tasks.base.__file__', str(self.root/'tasks'/'base.py')):
+        with patch('problem_solvers.human_emulator.tasks.base.__file__', str(self.root/'tasks'/'base.py')):
             impulse = ImpulseSolver('fake-key')
             captcha = CaptchaAISolver('fake-key')
         self.assertEqual(impulse._parallel_root, self.root/'solvers'/'the_impulse'/'state')
@@ -247,7 +247,7 @@ class ParallelSolverTests(unittest.TestCase):
                 pass
 
         solver = CaptchaAISolver('fake-key', state_dir=self.root, sleep=lambda _: None)
-        with patch('request_gateway.human_emulator.tasks.base.requests.Session', API):
+        with patch('problem_solvers.human_emulator.tasks.base.requests.Session', API):
             with ThreadPoolExecutor(max_workers=4) as executor:
                 futures = [executor.submit(solver.solve, 'https://www.upwork.com/jobs/' + str(i),
                            f'http://worker{i}:password@proxy.example:80') for i in range(4)]

@@ -57,16 +57,12 @@ KNOWN_LAYER_IMPORTS = set()
 
 # Lines over LINE_LIMIT found when the check was written, per file. A file may not
 # grow its count; a file not listed may have none.
-KNOWN_LONG_LINES = {
-    'request_gateway/session_manager/resource_http.py': 1,
-    'tests/integration/deployment/test_deploy.py': 1,
-    'tests/integration/human_emulator/test_resilience.py': 3,
-    'tests/integration/session_manager/test_resource_policies.py': 1,
-    'tests/integration/session_manager/test_sessions.py': 2,
-    'tests/unit/human_emulator/test_workflow.py': 1,
-    'tests/unit/pinggy/test_health_view.py': 1,
-    'tests/unit/session_manager/test_resource_http.py': 1,
-}
+KNOWN_LONG_LINES = {'tests/integration/deployment/test_deploy.py': 1,
+ 'tests/integration/human_emulator/test_resilience.py': 3,
+ 'tests/integration/session_manager/test_sessions.py': 2,
+ 'tests/unit/human_emulator/test_workflow.py': 1,
+ 'tests/unit/pinggy/test_health_view.py': 1,
+ 'tests/unit/session_manager/test_resource_http.py': 1}
 
 
 def text_problems(name, raw):
@@ -89,7 +85,7 @@ def text_problems(name, raw):
 
 
 def module_name(name):
-    """``request_gateway/checkers/challenges.py`` → ``request_gateway.checkers.challenges``."""
+    """``request_gateway/checkers/challenges.py`` → ``problem_solvers.challenges``."""
     parts = list(Path(name).with_suffix('').parts)
     if parts[-1] == '__init__':
         parts.pop()

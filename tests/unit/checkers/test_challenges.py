@@ -3,7 +3,7 @@ D-158: response shapes use original synthetic publication fixtures.
 """
 import unittest
 
-from request_gateway.checkers.challenges import classify_page, google_gate, page_challenge
+from problem_solvers.challenges import classify_page, google_gate, page_challenge
 
 from tests.support import FIXTURES
 

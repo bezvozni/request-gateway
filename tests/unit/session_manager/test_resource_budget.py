@@ -3,10 +3,10 @@ from copy import deepcopy
 import unittest
 from unittest.mock import Mock, patch
 
-from request_gateway.human_emulator.session import ManagedSession
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway.session_manager.resource_session import ResourceSession, ResourceSessionError
-from request_gateway.session_manager.solving import WORKFLOW
+from problem_solvers.human_emulator.session import ManagedSession
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers.resource_session import ResourceSession, ResourceSessionError
+from problem_solvers.solving import WORKFLOW
 
 from tests.unit.session_manager.test_resource_session import Clock, FakeHub, FakeAdapter
 

@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from request_gateway.pinggy import tunnel as external_tunnel
-from request_gateway.pinggy.entry import EntryError, PinggyEntry
-from request_gateway.pinggy.tunnel import PinggyTunnel
+from problem_solvers.pinggy import tunnel as external_tunnel
+from problem_solvers.pinggy.entry import EntryError, PinggyEntry
+from problem_solvers.pinggy.tunnel import PinggyTunnel
 
 
 class Routes:
@@ -254,7 +254,7 @@ class ExternalRecoveryTests(unittest.IsolatedAsyncioTestCase):
         resolver = None
         with patch.object(asyncio.get_running_loop(), 'getaddrinfo', new=AsyncMock(side_effect=resolve)) as lookup, \
                 patch('asyncio.open_connection', new=AsyncMock()) as connect, \
-                patch('request_gateway.pinggy.tunnel.HEALTH_TIMEOUT_SECONDS', .02):
+                patch('problem_solvers.pinggy.tunnel.HEALTH_TIMEOUT_SECONDS', .02):
             try:
                 self.assertFalse(await asyncio.wait_for(tunnel.refresh_health(), .5))
                 await entered.wait()
@@ -283,7 +283,7 @@ class ExternalRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 1234))]
                 with patch.object(asyncio.get_running_loop(), 'getaddrinfo', new=AsyncMock(return_value=addresses)), \
                         patch('asyncio.open_connection', new=AsyncMock(return_value=(reader, writer))), \
-                        patch('request_gateway.pinggy.tunnel.HEALTH_TIMEOUT_SECONDS', .05):
+                        patch('problem_solvers.pinggy.tunnel.HEALTH_TIMEOUT_SECONDS', .05):
                     task = asyncio.create_task(tunnel.refresh_health())
                     await asyncio.wait_for(entered.wait(), .5)
                     if cancelled:
