@@ -5,8 +5,8 @@ import json
 from types import SimpleNamespace
 import unittest
 
-from request_gateway.session_manager.solver_rotation import SolverRotation
-from request_gateway.session_manager.telemetry import SessionTelemetry, solve_prices
+from problem_solvers.rotation import SolverRotation
+from problem_solvers.telemetry import SessionTelemetry, solve_prices
 
 from tests.support.telemetry import key, meter, points
 

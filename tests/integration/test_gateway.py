@@ -852,7 +852,7 @@ class ServeWiringTests(unittest.TestCase):
     def test_the_gateway_gives_the_session_manager_the_pinggy_client(self):
         # Neither the session manager nor the human emulator imports pinggy; the gateway does.
         from unittest.mock import Mock, patch
-        from request_gateway.pinggy.client import PinggyClient
+        from problem_solvers.pinggy.client import PinggyClient
         made = Mock(side_effect=RuntimeError('fixture stop'))
         with patch.object(server, 'SessionService', made), self.assertRaisesRegex(RuntimeError, '^fixture stop$'):
             asyncio.run(server.serve(port=1))

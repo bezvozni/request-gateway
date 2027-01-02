@@ -7,10 +7,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     REQUEST_GATEWAY_STATE_DIR=/app/request_gateway/session_manager/state \
     VPN_HUB_URL=http://host.docker.internal:18889
 WORKDIR /app
-COPY ci/requirements-routes.txt ci/requirements-gateway.txt ci/requirements-telemetry.txt ci/requirements-provider.txt /tmp/
+COPY ci/requirements-routes.txt ci/requirements-gateway.txt ci/requirements-telemetry.txt ci/requirements-provider.txt ci/requirements-solvers.txt /tmp/
 COPY vendor/ /tmp/vendor/
 RUN python -m pip install --no-cache-dir -r /tmp/requirements-gateway.txt -r /tmp/requirements-telemetry.txt \
     && python -m pip install --no-cache-dir --no-index --no-deps --find-links /tmp/vendor -r /tmp/requirements-provider.txt \
+    && python -m pip install --no-cache-dir --no-index --no-deps --find-links /tmp/vendor -r /tmp/requirements-solvers.txt \
     && rm -rf /tmp/vendor \
     && useradd --system --uid 10001 --create-home gateway
 COPY --chown=root:root request_gateway/ request_gateway/

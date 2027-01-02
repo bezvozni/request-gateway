@@ -14,7 +14,7 @@ import urllib.error
 from opentelemetry.trace import SpanKind
 from opentelemetry.trace import StatusCode
 
-from request_gateway.shared import aio, domains, env, files, http_json, http_proxy, http_retry, jsonlog
+from problem_solvers.shared import aio, domains, env, files, http_json, http_proxy, http_retry, jsonlog
 
 from tests.support.telemetry import spans
 
@@ -260,7 +260,7 @@ class FileTests(unittest.TestCase):
     def test_a_failed_write_keeps_the_old_file_and_no_temporary(self):
         path = self.root / 'b.json'
         files.write_atomic(path, 'old')
-        with patch('request_gateway.shared.files.os.replace', side_effect=OSError('disk')):
+        with patch('problem_solvers.shared.files.os.replace', side_effect=OSError('disk')):
             with self.assertRaises(OSError):
                 files.write_atomic(path, 'new')
         self.assertEqual(path.read_text(encoding='utf-8'), 'old')

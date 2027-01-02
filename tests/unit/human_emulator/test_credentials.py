@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from request_gateway.human_emulator import credentials
-from request_gateway.session_manager.solving import create_solver
+from problem_solvers.human_emulator import credentials
+from problem_solvers.solving import create_solver
 
 
 class CredentialTests(unittest.TestCase):
@@ -55,7 +55,7 @@ class CredentialTests(unittest.TestCase):
             credentials.load('fixture_unknown')
 
     def test_factory_failure_never_constructs_solver_for_either_provider(self):
-        from request_gateway import CaptchaAISolver, ImpulseSolver, SolverCredentialsUnavailable
+        from problem_solvers import CaptchaAISolver, ImpulseSolver, SolverCredentialsUnavailable
         for target, constructor in (('upwork', CaptchaAISolver), ('fiverr', ImpulseSolver)):
             with self.subTest(target=target), patch.object(credentials, 'load',
                     side_effect=SolverCredentialsUnavailable()), patch.object(
@@ -80,7 +80,7 @@ class CredentialTests(unittest.TestCase):
         self.assertEqual(credentials.load('captcha_ai'), 'fixture-key')
 
     def test_unreadable_empty_and_oversized_files_are_safe(self):
-        from request_gateway import SolverCredentialsUnavailable, CredentialError
+        from problem_solvers import SolverCredentialsUnavailable, CredentialError
         self.assertTrue(issubclass(SolverCredentialsUnavailable, CredentialError))
         missing = self.root / 'private-missing-path'
         for name, setting in (('missing', str(missing)), ('folder', str(self.root))):
@@ -106,7 +106,7 @@ class CredentialTests(unittest.TestCase):
         # No running copy read the DPAPI key files; keys come from the environment.
         for name in ('path', 'save', 'powershell', 'doubled_paste', '_unprotect', 'ROOT'):
             self.assertFalse(hasattr(credentials, name), name)
-        import request_gateway
+        import problem_solvers as request_gateway
         self.assertNotIn('solver_key_path', request_gateway.__all__)
         self.assertIs(request_gateway.load_solver_key, credentials.load)
 

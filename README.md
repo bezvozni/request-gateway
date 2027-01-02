@@ -24,33 +24,31 @@ solver handles or the gateway must avoid. Parsing pages is the collector's job.
 
 ## Layers
 
-All code is in the Python package `request_gateway/`.
+Gateway code lives in `request_gateway/`. Protection code belongs to
+[problem-solvers](https://github.com/bezvozni/problem-solvers), installed as a pinned SDK.
 
-| Layer | Where | What it does |
+| Component | Owner | Responsibility |
 |---|---|---|
-| Request gateway | `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `telemetry.py`, `client.py` | The HTTP API on port `18890`. `GET /v1/fetch?url=` returns a page. Keeps a pool of sessions per site and the pauses between requests. `client.py` is a one-file SDK for collectors. |
-| Session manager | `session_manager/` | A session is a route plus cookies and a User-Agent. Opens a site on a route, recognises and solves a CAPTCHA, replaces a session that was blocked. Per-site settings in `sites.py`, per-site rules in `resources/`. |
-| Solver | `human_emulator/` | Paid CAPTCHA services: CaptchaAI, CapSolver, Capzy, The Impulse. |
-| Solver's entry | `pinggy/` | A Pinggy Pro tunnel that lets a solving service reach one route for one solve, by a short-lived grant (`18886`). |
-| Checkers | `checkers/` | Throughput per site and route, and the classifiers that tell a protection page from the site's own answer. |
-| Shared helpers | `shared/` | Proxy request parsing, JSON over HTTP, `Retry-After`, environment readers, JSON log lines, atomic files. |
+| Gateway and session manager | This repository | HTTP API, client, pool, pacing, routes, HTTP contexts, cookies and lifecycle |
+| Protection SDK | `problem_solvers` package | Classification, resource policy, provider selection, paid-task receipts, applying solutions and verification in the caller's original context |
+| Pinggy | `problem-solvers` stack | Grants API, tunnel, destination restrictions, route/IP revocation and SSE reconciliation |
+| Routes | `route-provider` stack | Checked exit IPs, API, proxy and SSE through `route_provider_client` |
 
-The client of the route provider, `route_provider_client`, is an installed package
-(`ci/requirements-provider.txt`). Each layer imports only the layers below it; `check.py` enforces this (see
-[CONTRIBUTING.md](CONTRIBUTING.md)).
+The SDK wheel and its SHA256 are pinned in `ci/requirements-solvers.txt`; the provider
+client remains pinned separately. There is one runtime implementation of protection code.
+The existing gateway HTTP API remains unchanged. Solver completion and acceptance by the
+resource are distinct results. Migration rationale and verification are in D-159.
 
 ## Containers
 
-`compose.yaml` runs this stack; the route provider's own stack runs beside it, and both share
-the Docker network `ROUTES_NETWORK`. Only the ports in the last column are published,
-and only on `127.0.0.1`. Each image is `IMAGE_REGISTRY/<image>`, by default
-`ghcr.io/bezvozni/request-gateway/<image>`.
+This `compose.yaml` runs `gateway` and its pinned Caddy `edge`. Only the edge publishes
+`18890`, on loopback. The gateway image is `IMAGE_REGISTRY/gateway`, default
+`ghcr.io/bezvozni/request-gateway/gateway`.
 
-| Service | Image | Role | Host port |
-|---|---|---|---|
-| `pinggy` | `pinggy` | The solver's entry from the internet | `18886` (grants API) |
-| `gateway` | `gateway` | The request gateway and the session manager in one process | — (the edge holds its port) |
-| `edge` | `caddy`, pinned by digest | Forwards the gateway port to every running gateway container, so a new gateway replaces the old one without downtime | `18890` |
+The route-provider stack creates the external `ROUTES_NETWORK` network. The separate
+problem-solvers stack joins it and exposes the internal alias `solver-pinggy:18886`.
+Set `PINGGY_URL` to that grants API. Its SSH token and state belong to the solver stack.
+Gateway deployment does not build, restart or manage either external stack.
 
 ## Quick start
 
@@ -63,7 +61,7 @@ stack creates the network this one joins, so it starts first. Python 3.11 is nee
 git clone https://github.com/bezvozni/request-gateway.git
 cd request-gateway
 cp .env.example .env                                # every setting has a working default
-docker compose -p request-gateway up -d --build     # builds both images from source
+docker compose -p request-gateway up -d --build     # builds the gateway image from source
 curl -s http://127.0.0.1:18890/v1/health
 ```
 
@@ -274,18 +272,19 @@ internet. The `pinggy` service keeps a Pinggy Pro tunnel and lets in only grants
 default 600) returns an `external_proxy_url` with a password, for those domains and that
 one route. `DELETE /v1/grants/{id}` revokes it; a grant also ends when its route goes or
 changes IP. Without a ready tunnel: `503 external_bridge_unavailable`. Details:
-[request_gateway/pinggy/README.md](request_gateway/pinggy/README.md).
+[problem-solvers](https://github.com/bezvozni/problem-solvers).
 
 ## Configuration
 
 Settings come from `.env` (copy [.env.example](.env.example); it lists every variable
 `compose.yaml` reads, with its default). It goes neither into Git nor into an image.
 
-- **Ports.** `BIND_IP` (keep `127.0.0.1`), `GATEWAY_PORT`, `PINGGY_API_PORT`.
+- **Ports.** `BIND_IP` (keep `127.0.0.1`), `GATEWAY_PORT`.
 - **The route provider.** `ROUTES_NETWORK` (the Docker network of its stack, default
   `route-provider`), and its addresses in it, `VPN_HUB_URL` and `VPN_HUB_PROXY_PORT`.
 - **CAPTCHA solving.** `CAPTCHAAI_API_KEY`, `CAPSOLVER_API_KEY`, `CAPZY_API_KEY`,
-  `THE_IMPULSE_API_KEY`, and `PINGGY_TOKEN` for the solver's entry. Instead of a value,
+  `THE_IMPULSE_API_KEY`, and `PINGGY_URL` for the external grants API. Configure the
+  Pinggy token in the solver stack. Instead of an API-key value,
   `<NAME>_FILE` may name a secret file mounted into the container (a Docker secret). Leave
   empty what you do not use.
 

@@ -9,9 +9,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from request_gateway import CaptchaAISolver, ImpulseSolver, SolverAttemptUnresolved
-from request_gateway.human_emulator.tasks.abandoned import preserve_unknown
-from request_gateway.human_emulator.tasks.slots import SolverSlots
+from problem_solvers import CaptchaAISolver, ImpulseSolver, SolverAttemptUnresolved
+from problem_solvers.human_emulator.tasks.abandoned import preserve_unknown
+from problem_solvers.human_emulator.tasks.slots import SolverSlots
 
 from tests.unit.human_emulator.test_solvers import Clock, Response, Session
 
@@ -95,7 +95,7 @@ class ContinuationTests(unittest.TestCase):
             (parallel / f'slot-{slot}.json').write_bytes(original)
         api = Session()
         clock = Clock()
-        with patch('request_gateway.human_emulator.tasks.abandoned.write_atomic', side_effect=OSError('disk')):
+        with patch('problem_solvers.human_emulator.tasks.abandoned.write_atomic', side_effect=OSError('disk')):
             with self.assertRaises(Exception):
                 ImpulseSolver('fixture', state_dir=self.root, session=api, timeout=.1,
                               clock=clock, sleep=clock.sleep).solve(
@@ -109,7 +109,7 @@ class ContinuationTests(unittest.TestCase):
         marker.parent.mkdir()
         original = b'{"status":"pending"}'
         marker.write_bytes(original)
-        with patch('request_gateway.human_emulator.tasks.abandoned.write_atomic', side_effect=OSError('disk')):
+        with patch('problem_solvers.human_emulator.tasks.abandoned.write_atomic', side_effect=OSError('disk')):
             with SolverSlots(self.root).claim(time.monotonic()+1, time.monotonic, time.sleep) as path:
                 self.assertNotEqual(path, marker)
         self.assertEqual(marker.read_bytes(), original)

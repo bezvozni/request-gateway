@@ -28,6 +28,7 @@ jobs:
         run: |
           python -m pip install -r ci/requirements-test.txt
           python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-provider.txt
+          python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-solvers.txt
       - name: Check configuration, decision contracts and full suite
         shell: bash
         run: python -X utf8 -B request_gateway/check.py
@@ -47,22 +48,7 @@ jobs:
           docker run --rm --network none request-gateway/gateway:ci \
             python -c "import request_gateway.server, request_gateway.gateway, request_gateway.client; print('gateway ok')"
           python3 tests/container/gateway_smoke.py request-gateway/gateway:ci
-          python3 tests/container/gateway_smoke.py request-gateway/gateway:ci
 
-          # The solver's entry: ssh is there, and without a token it serves its status
-          # with no tunnel and no grants.
-          docker build -t request-gateway/pinggy:ci -f request_gateway/pinggy/Dockerfile .
-          pinggy=$(docker run -d --network none --read-only --tmpfs /tmp -e HOME=/tmp request-gateway/pinggy:ci)
-          docker exec "$pinggy" sh -c 'command -v ssh'
-          status="import json, urllib.request; s = json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:18886/v1/status', timeout=2)); assert s['grants'] == 0 and not s['external_ready'], s"
-          for _ in $(seq 30); do
-            if docker exec "$pinggy" python -c "$status"; then break; fi
-            sleep 1
-          done
-          docker exec "$pinggy" python -c "$status"
-          docker rm -f "$pinggy"
-
-          # What a deploy does to the containers of compose.yaml itself, on stub images.
           python3 tests/container/deploy_smoke.py
 
   publish:
@@ -84,9 +70,6 @@ jobs:
           - name: gateway
             dockerfile: Dockerfile.gateway
             with_release_arg: true
-          - name: pinggy
-            dockerfile: request_gateway/pinggy/Dockerfile
-            with_release_arg: false
     steps:
       - uses: actions/checkout@v4
       - name: Compute release label

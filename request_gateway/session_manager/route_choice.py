@@ -12,32 +12,13 @@ import re
 import time
 import urllib.error
 
-from request_gateway.session_manager.errors import SessionUnavailable, error_code
-from request_gateway.shared import http_json
+from request_gateway.session_manager.errors import SessionUnavailable
+from problem_solvers import error_code
+from problem_solvers.shared import http_json
 
-# Failures that say nothing about the route: the session's time ran out, the
-# external entry or the solver's grant failed, the solver service itself failed,
-# or the gateway could not finish its own check through the provider's proxy
-# (for example while the provider restarts). The route is not kept out for the
-# full burn period for these.
-_NOT_ROUTE_FAULT = ('_too_short', 'session_expired', 'route_expired', 'external', 'grant',
-                    'solver_', 'captchaai_', 'capsolver_', 'capzy_', 'impulse_',
-                    'resource_adapter_observe_ip_failed', 'resource_adapter_validate_failed')
-# Of those, the gateway's own checks that it could not finish: the route is set
-# aside briefly instead of burned (D-160), because it says nothing about the exit
-# IP being rejected.
+# The gateway's own checks that it could not finish: the route is set aside briefly
+# instead of burned (D-160), because they say nothing about the exit IP being rejected.
 _CHECK_FAILED = frozenset(('resource_adapter_observe_ip_failed', 'resource_adapter_validate_failed'))
-# A CAPTCHA service's own word that the exit IP is banned or blacklisted for the
-# site: that is the route's fault, so the route is kept out.
-_ROUTE_ERRORS = frozenset(('ERROR_PROXY_BANNED', 'ip_blacklisted'))
-
-
-def route_fault(error):
-    """Whether a failure is the route's fault, so the route is kept out of the site."""
-    if getattr(error, 'provider_error', None) in _ROUTE_ERRORS:
-        return True
-    code = error_code(error)
-    return not any(part in code for part in _NOT_ROUTE_FAULT)
 
 
 def check_failed(error):

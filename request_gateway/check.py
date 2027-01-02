@@ -77,13 +77,17 @@ def fixture_problems(root):
 
 def guards():
     problems = []
-    proxy = (PACKAGE / 'shared' / 'http_proxy.py').read_text(encoding='utf-8')
+    for name in ('human_emulator', 'pinggy', 'shared', 'session_manager/resources'):
+        if any((PACKAGE / name).rglob('*.py')):
+            problems.append(name + ': extracted implementation returned; use problem_solvers')
+    from problem_solvers.shared import http_proxy
+    proxy = Path(http_proxy.__file__).read_text(encoding='utf-8')
     if 'realm="VPN Hub"' not in proxy:
         problems.append('shared/http_proxy.py: proxy realm "VPN Hub" changed; '
                         'the tunnel health probe depends on it')
     sys.path.insert(0, str(ROOT))
     try:
-        from request_gateway import create_solver, session_domains
+        from problem_solvers import create_solver, session_domains
         for target in ('upwork',):
             solver = create_solver(target)
             granted = session_domains(('www.' + target + '.com',), solver=solver)

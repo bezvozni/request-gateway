@@ -132,105 +132,27 @@ the code disagree, trust the code and say so in your report.
   request, and link the test, commit or pull request and the applicable `D-NNN`. Say
   which it is: local verification, a deployment, or behaviour observed in production.
 - After a merge into `main`, GitHub Actions builds and publishes one image per service to
-  the repository's own packages, `ghcr.io/<owner>/<repository>/<service>`: `gateway` and
-  `pinggy` (tags `latest` and `sha-<commit>`; a `gw-*` or `v*` tag also publishes that tag).
+  the repository's own packages, `ghcr.io/<owner>/<repository>/<service>`: `gateway` (tags `latest` and `sha-<commit>`; a `gw-*` or `v*` tag also publishes that tag).
 - Private local files (`.env`, `config/`, `.deploy-state.json`, `**/state/`, `*.dpapi`, binaries) never go into Git or into a
   Docker image.
 
 ## Architecture
 
-```
-collector → request gateway → session manager → route provider + human_emulator (solver)
-```
+The gateway owns HTTP API, client, pool, pacing, route choice and the original HTTP
+context: route/IP, cookies and User-Agent. The installed `problem_solvers` SDK owns
+classification, protection policy, provider selection, task receipts, application and
+verification. It runs in the caller process and uses that original context. Its sources
+and the separate Pinggy container belong to `bezvozni/problem-solvers` (D-159).
 
-**The gateway knows nothing specific about a resource**. It solves one problem: a
-collector's access to a network resource. Of a site it knows only the throughput (pauses,
-the number of sessions on a route) and the protection the solver gets through (CAPTCHA,
-a Cloudflare block, PerimeterX and the like). What a site holds, what its answers mean
-and how to parse it is the collector's business. Every new gateway feature (headers,
-status codes, pauses) must make sense for any resource; a rule "only for site X" does
-not go here. For example, a 403 without a protection's signs is the site's answer and
-goes to the client as a page. The gateway accepts the check page when it opens a session
-if no protection answered and the answer is 2xx; it does not read what the page says.
+Routes come only through `route_provider_client`, API, proxy and SSE. Do not import
+provider server code. SDK common helpers are public under `problem_solvers.shared`.
+Do not restore local solver, Pinggy, resource-policy or shared-helper implementations.
+The package boundary is enforced by `tests/integration/test_solver_contract.py`.
 
-A client that wants pages or sessions uses the gateway's local HTTP API on
-`127.0.0.1:18890`. A client that only needs a route uses the route provider's HTTP API on
-`127.0.0.1:18889`, without the gateway and the session manager. The contracts and checks
-are in [README.md](README.md) and [DEPLOY.md](DEPLOY.md).
-
-```
-.                               repository root (Docker, CI, configuration, documentation)
-├── compose.yaml, Dockerfile.gateway, .dockerignore, .env.example
-├── README.md, DEPLOY.md, AGENTS.md, CONTRIBUTING.md, LICENSE
-├── .github/                    CI workflows and the carousel rules check
-├── docs/adr/                   decision records (ADR): D-NNN in the code is 0NNN-*.md here
-├── ci/                         requirements; requirements-provider.txt pins the route provider's client
-├── vendor/                     that client, one wheel: never edited here (CONTRIBUTING.md, Setup)
-├── docker/                     edge/Caddyfile, python-base.index.json
-├── deploy.py, deployment/      deploy: deploy.py is the command line (DEPLOY.md), deployment/ has images, system, manager
-├── tests/                      the tests: unit/, integration/, container/ (smoke scripts for the images), support/, fixtures/
-└── request_gateway/            the gateway's Python package
-    ├── server.py, gateway.py, pool.py, pacing.py, errors.py, telemetry.py, client.py, check.py, conventions.py (conventions check)
-    ├── session_manager/        session manager: service.py (route_choice.py, solver_rotation.py, route_watch.py, errors.py, telemetry.py), policy.py, sites.py, handle.py, resource_*.py, resources/
-    ├── pinggy/                 the solver's entry from the internet
-    ├── human_emulator/         the solver
-    ├── checkers/               checks: throughput; classifiers of a site's answer: challenges
-    └── shared/                 helpers shared by every layer: proxy request, JSON over HTTP, env, JSON log lines, files, domains
-```
-
-Dependencies: gateway → session manager → {`human_emulator`, `checkers`}. Every layer may
-import `shared`; `shared` imports no layer. Routes come through the installed package
-`route_provider_client`; nothing imports the provider's server, `route_provider`.
-`checkers` and `human_emulator` do not import the session manager: the
-sites reach the solver through `session_manager/solving.py`, and the `pinggy` grants
-client is the gateway's. `check.py` enforces the rule (`ALLOWED` in
-`conventions.py`); no known break is left (`KNOWN_LAYER_IMPORTS` is empty).
-
-| Layer | Where | What it does |
-|---|---|---|
-| Request gateway | `request_gateway/`: `server.py`, `gateway.py`, `pool.py`, `pacing.py`, `errors.py`, `telemetry.py`, `client.py` | The HTTP API. `GET /v1/fetch?url=`: give a URL, get the page (`gateway.py`). The pool decides which session serves a request (`pool.py`); pacing decides when a request may go, with pauses per site and IP (`pacing.py`). A one-file SDK. The contract is in `README.md` |
-| Session manager | `request_gateway/session_manager/` | **A session** is a route plus cookies and a User-Agent: open a site on a route, recognise and solve a CAPTCHA, replace a session (`service.py`; route choice `route_choice.py`, solver choice `solver_rotation.py`, watching routes and the first checks of new ones `route_watch.py`; rules `policy.py`, sites `sites.py`, the solver on the sites `solving.py`). The loop "check the page → solve → check again" (`resource_session.py`, `resource_http.py`); per-site rules in `resources/<upwork\|fiverr>/`. Journal: `session_manager/README.md` |
-| Checkers | `request_gateway/checkers/` | What a route can do for a site: `throughput` (what real requests did). The classifiers the session manager reads a site's answer with, after the site's rules from `session_manager/resources`: a protection's challenge or block, not the page's content. `challenges`: `classify_page` (CAPTCHA and browser-challenge marks on a page), `page_challenge` (Freelancehunt's page), `ChallengeHTML` and `google_gate` (Google's gates). They hold no routes or sessions. The route provider measures a route's IP, latency and speed itself |
-| Route provider | its own repository; here `route_provider_client` | **Routes**: checked exit IPs, handed out in turn; nobody leases a route. Knows nothing about sites or CAPTCHAs. What the gateway relies on is the provider's `CONTRACT.md`; `tests/support/routes.py` is a stub that keeps it |
-| Solver's entry | `request_gateway/pinggy/` | The Pinggy Pro tunnel and the entry for the CAPTCHA solver's browser: lets in only by a grant for one route and one solve. Its own container. Takes the routes from the route provider and, by its stream, ends the grants of routes that went away or changed IP |
-| human_emulator (solver) | `request_gateway/human_emulator/` | Paid CAPTCHA services: CaptchaAI, CapSolver, Capzy, The Impulse. How to add a service: `request_gateway/human_emulator/AGENTS.md` |
-| Shared helpers | `request_gateway/shared/` | One copy of what used to repeat across the layers: parsing a request to an HTTP proxy and refusing it with the realm (`http_proxy`), JSON over HTTP to our own APIs (`http_json`), `Retry-After` (`http_retry`), reading env and ports (`env`), JSON log lines (`jsonlog`), atomic write and file lock (`files`), domains (`domains`), a wait that cancellation does not raise into, and SIGTERM (`aio`). Knows no sites, routes or solvers. Every image copies the whole folder |
-
-The gateway and the session manager are one process. The session manager takes routes
-through `VPNHubClient.next`; the route provider gives Tor for Google Trends (D-124) itself,
-as another source. The session manager keeps the sessions of one site on different
-IPs (D-154) and matches them against the route list: it follows the list's stream
-and, while the stream is down, reads the list every 5 s. Before handing out a new
-route, the gateway checks it on every site the route serves by opening a pool session on
-it, if clients ask for that site now (D-142). The route provider does not check sites' pages.
-
-## Map
-
-- `request_gateway/` — the gateway's Python package. Run it locally:
-  `python -X utf8 -B -m request_gateway.server`.
-- `request_gateway/pinggy/` — the solver's entry: `entry.py` (the service: the route
-  provider's routes, the tunnel, API `18886`), `grants.py` (grants: issuing them and when
-  they end), `proxy.py` (the entry: the solver browser's connection by a grant),
-  `errors.py` (`EntryError`), `tunnel.py` (the Pinggy Pro tunnel and its readiness),
-  `client.py` (`PinggyClient.grant/revoke/status`), `Dockerfile`. What a grant is: its
-  README.
-- `request_gateway/human_emulator/` — the solver (`cloudflare/`, `perimeterx/`, `solvers/`,
-  `tasks/`, `catalog.py`, `workflow.py`, `session.py`, `credentials.py`). It knows no
-  sites: `session_manager/solving.py` passes them in. Never read or print keys.
-- `request_gateway/checkers/` — route throughput per site and the classifiers of a site's
-  answer (see the layer table).
-- `request_gateway/shared/` — helpers shared by every layer (see the layer table). It
-  imports nothing from the package; every image copies `shared/*.py`
-  (`tests/integration/test_images.py` checks this).
-- `request_gateway/check.py` — the one check for any agent (see below).
-- `request_gateway/__init__.py` — internal lazy exports for code and tests; not an API for
-  clients.
-- `tests/` — the tests, apart from the code, so no image carries them. `unit/`: in
-  one process on fakes (`check.py --fast`); `integration/`: loopback servers, processes,
-  threads or real time; `container/`: the smoke scripts CI runs against the built images.
-  Inside `unit/` and `integration/` the folders mirror `request_gateway/` (and
-  `deployment/`), so a test's place says what it tests. Helpers shared by several test
-  files are in `support/`, saved pages in `fixtures/`.
+`compose.yaml` owns gateway and edge only. External `ROUTES_NETWORK` comes from the
+provider; external Pinggy is reached at `PINGGY_URL=http://solver-pinggy:18886`.
+Its token, image and lifecycle belong to the solver repository. Gateway deployment
+must preserve partial deployment and rollback behavior without managing other stacks.
 
 ## Invariants that must not break
 
@@ -248,11 +170,11 @@ it, if clients ask for that site now (D-142). The route provider does not check 
 4. Secrets (keys, grant passwords, proxy URLs with a password) never go into logs,
    reports, telemetry, tests or commits.
 5. The solver's entry checks every destination itself, against its grant's domains and for a
-   public address, before it connects (`pinggy/proxy.py`). The route provider's own check does
+   public address, before it connects (`problem_solvers.pinggy.proxy`). The route provider's own check does
    not replace it.
 6. The realm `VPN Hub` in a 407 answer is part of the protocol: the `pinggy` tunnel checks
    its entry by it, and the route provider answers with the same one. Do not rename it:
-   `shared/http_proxy.py`.
+   `problem_solvers.shared.http_proxy`.
 7. A change of the contract with the route provider starts in its repository. Here it is a new
    client wheel, its hash and the stub in `tests/support/routes.py`.
 

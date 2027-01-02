@@ -29,7 +29,7 @@ from deployment.images import EDGE, SERVICES, _same_image, _strip_runtime_fields
 from deployment.system import DeploySystem
 
 # The solver's entry before the gateway that asks it for grants.
-START_ORDER = ('pinggy', 'gateway')
+START_ORDER = ('gateway',)
 # An old gateway's time to finish its work: a CAPTCHA solve alone may take 240 s.
 GATEWAY_GRACE = 600
 STATE_FILENAME = '.deploy-state.json'
@@ -137,7 +137,7 @@ class DeployManager:
                 raise DeployError(f'new gateway {container[:12]} not healthy after {timeout:.0f}s ({status}, {health})')
             self.sys.sleep(poll_interval)
 
-    def _rollout_gateway(self, target_refs, *, release, health_timeout, poll_interval, grace):
+    def _rollout_gateway(self, target_refs, *, release, health_timeout, poll_interval, grace, remove_orphans=False):
         """Blue-green behind the edge: the new gateway first, then the old one finishes."""
         old = self.sys.service_containers('gateway', running_only=True)
         for container in self.sys.service_containers('gateway'):
@@ -147,7 +147,7 @@ class DeployManager:
                 self.sys.remove_container(container)
         self.log(f'Starting the new gateway beside the running one ({len(old)})...')
         self.sys.up_services(['gateway'], target_refs, release=release, no_deps=True,
-                             scale={'gateway': len(old) + 1}, no_recreate=True)
+                             scale={'gateway': len(old) + 1}, no_recreate=True, remove_orphans=remove_orphans)
         new = [c for c in self.sys.service_containers('gateway') if c not in old]
         if len(new) != 1:
             raise DeployError(f'expected one new gateway container, found {len(new)}')
@@ -279,7 +279,7 @@ class DeployManager:
 
             if blue_green:
                 self._rollout_gateway(target_refs, release=target_release, health_timeout=health_timeout,
-                                      poll_interval=poll_interval, grace=gateway_grace)
+                                      poll_interval=poll_interval, grace=gateway_grace, remove_orphans=remove_orphans)
             if whole or 'gateway' in selected:
                 self._ensure_edge()
             if check:

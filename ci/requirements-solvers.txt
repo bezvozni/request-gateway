@@ -1,0 +1,2 @@
+# Public protection SDK, installed from the vendored artifact without index access.
+problem-solvers==0.1.0 --hash=sha256:28686ec45c63ac232ea97dbcaf27d4546b078544c3dc5b6cd29577f80fbaa2f3

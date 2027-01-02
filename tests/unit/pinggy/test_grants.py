@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from request_gateway.pinggy.errors import EntryError
-from request_gateway.pinggy.grants import GRANT_SECONDS, MAX_REFUSED, Grants, requested
+from problem_solvers.pinggy.errors import EntryError
+from problem_solvers.pinggy.grants import GRANT_SECONDS, MAX_REFUSED, Grants, requested
 
 ROUTE = dict(id='route-1', exit_ip='8.8.8.1', ends_at=None,
              proxy_url='http://route-1@127.0.0.1:18888')

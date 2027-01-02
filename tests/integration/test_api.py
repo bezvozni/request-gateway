@@ -18,10 +18,10 @@ class PublicAPITests(unittest.TestCase):
     """One package of sibling layers, and the old roots stay gone (D-128)."""
 
     def test_exports_use_the_actual_components_without_duplicate_classes_or_state(self):
-        for name, (module_name, attribute) in bypass._EXPORTS.items():
-            with self.subTest(name=name):
-                component = importlib.import_module(module_name, 'request_gateway')
-                self.assertIs(getattr(bypass, name), getattr(component, attribute))
+        self.assertEqual(bypass.__all__, ('VPNHubClient',))
+        self.assertIs(bypass.VPNHubClient, importlib.import_module('route_provider_client').VPNHubClient)
+        with self.assertRaises(AttributeError):
+            getattr(bypass, 'create_solver')
         with self.assertRaises(AttributeError):
             getattr(bypass, 'unknown_public_attribute')
 
@@ -36,9 +36,11 @@ class PublicAPITests(unittest.TestCase):
     def test_session_manager_emulator_and_checkers_are_siblings(self):
         # The gateway uses the session manager, which uses the other two.
         package = Path(bypass.__file__).resolve().parent
-        for name in ('session_manager', 'human_emulator', 'checkers'):
+        for name in ('session_manager', 'checkers'):
             with self.subTest(name=name):
                 self.assertTrue((package / name / '__init__.py').is_file())
+        for moved in ('human_emulator', 'pinggy', 'shared', 'session_manager/resources'):
+            self.assertEqual(list((package / moved).rglob('*.py')), [])
         # A checkout updated by git pull may keep ignored state there; no code may stay.
         self.assertEqual([], list((package / 'session_provider').rglob('*.py')))
 
@@ -53,13 +55,13 @@ class PublicAPITests(unittest.TestCase):
         """One wheel, by hash, the same in the images, CI and here (D-157)."""
         name, version, digest = re.search(r'^(\S+)==(\S+) --hash=sha256:([0-9a-f]{64})$', (
             ROOT / 'ci' / 'requirements-provider.txt').read_text(encoding='utf-8'), re.M).groups()
-        wheels = list((ROOT / 'vendor').glob('*.whl'))
+        wheels = list((ROOT / 'vendor').glob('route_provider_client-*.whl'))
         self.assertEqual([wheel.name for wheel in wheels], [f'{name.replace("-", "_")}-{version}-py3-none-any.whl'])
         self.assertEqual(hashlib.sha256(wheels[0].read_bytes()).hexdigest(), digest)
         self.assertEqual(importlib.metadata.version(name), version)
 
     def test_proxy_only_import_is_lightweight_and_current_cli_paths_work(self):
-        source = ('from request_gateway import VPNHubClient; '
+        source = ('from problem_solvers import VPNHubClient; '
                   'import sys; assert "requests" not in sys.modules; '
                   'assert "curl_cffi" not in sys.modules')
         result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-c', source],

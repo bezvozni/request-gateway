@@ -4,6 +4,8 @@ The provider is ``tests/support/routes.py``, written from its CONTRACT.md. Check
 what this repository builds on that contract: a route is taken and used, a session and a
 grant end when their route moves or goes, and nothing that changed while the stream was
 down is missed after it comes back.
+
+D-159: preserve the public dependency boundary and isolated deploy/rollback coverage.
 """
 import asyncio
 import base64
@@ -18,8 +20,8 @@ from urllib.parse import urlsplit
 from aiohttp import ClientSession, ClientTimeout
 from route_provider_client import VPNHubClient
 
-from request_gateway.pinggy.entry import PinggyEntry
-from request_gateway.pinggy.errors import EntryError
+from problem_solvers.pinggy.entry import PinggyEntry
+from problem_solvers.pinggy.errors import EntryError
 from request_gateway.session_manager.service import ROUTES_SECONDS
 
 from tests.integration.session_manager.test_sessions import World, service_for

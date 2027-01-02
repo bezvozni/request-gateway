@@ -12,6 +12,7 @@ test dependencies are pinned, the same ones CI installs:
 ```bash
 python -m pip install -r ci/requirements-test.txt
 python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-provider.txt
+python -m pip install --no-index --no-deps --find-links vendor -r ci/requirements-solvers.txt
 ```
 
 The second line installs the route provider's client from `vendor/`, checked by its sha256.
@@ -63,12 +64,11 @@ These are the ones most of the code already follows. Rules marked *checked* fail
    a heavy dependency or for a platform module.
 5. **Layers** (*checked*, `ALLOWED` in `conventions.py`):
    - the gateway imports the session manager;
-   - the session manager imports the human emulator and the checkers;
-   - the human emulator and the checkers import none of the layers above them;
+   - the session manager imports the installed `problem_solvers` SDK and throughput checker;
+   - protection implementations live only in problem-solvers; its contract tests remain here;
    - routes come through the package `route_provider_client`; nothing imports the provider's
      server, `route_provider`;
-   - every layer may import `shared`, which imports none of them and knows no site,
-     route or solver.
+   - common helpers come from the public `problem_solvers.shared` modules; no local runtime copy remains.
 
    Imports that broke this before the check came were listed in
    `KNOWN_LAYER_IMPORTS`; the refactoring removed them all, and the list stays empty.
@@ -86,20 +86,20 @@ These are the ones most of the code already follows. Rules marked *checked* fail
    server text or secret goes into a message. Catch `Exception` only at a loop, a
    handler or a CLI boundary.
 10. **Logs and telemetry.** Services print one JSON object per line, keyed by
-    component, through `shared/jsonlog.py`: `jsonlog.event('hub', 'event', ...)`, which
+    component, through `problem_solvers.shared.jsonlog`: `jsonlog.event('hub', 'event', ...)`, which
     also hands the event to `logging` for the shared telemetry. CLIs print text.
     Secrets are never logged. Metrics and spans use the OpenTelemetry API; a metric's
     attributes have few values (no route id, IP or URL), and no span, metric or log
     carries a secret or a proxy URL (D-156).
 11. **Configuration.** An argument first, then an environment variable with the
     component's prefix, then the JSON config, then a constant (readers in
-    `shared/env.py`). A secret comes from `NAME` or from the file in `NAME_FILE`.
+    `problem_solvers.shared.env`). A secret comes from `NAME` or from the file in `NAME_FILE`.
 12. **Time.** Classes take `clock` (monotonic), `wall_clock` (epoch seconds) and
     `sleep`, with `time.*` defaults. Tests pass fakes instead of sleeping.
 13. **Files.** `pathlib`. Text reads and writes pass `encoding='utf-8'` (*checked*
     outside test modules, `test_*.py`; the smoke scripts and helpers in `tests/` are
     checked too). Writes are atomic: a temporary file, then `os.replace`
-    (`shared/files.py`).
+    (`problem_solvers.shared.files`).
 14. **Async.** Blocking calls go through `asyncio.to_thread`, waits are bounded with
     `asyncio.wait_for`, tasks start with `asyncio.create_task`.
 15. **Tests.** They live in `tests/`, apart from the code, so no image carries them
@@ -153,3 +153,11 @@ These are the ones most of the code already follows. Rules marked *checked* fail
 
 By contributing, you agree that your contributions are licensed under the
 [MIT License](LICENSE) of this repository.
+
+## Protection package changes
+
+Change protection logic and Pinggy in problem-solvers. Publish and verify its wheel and
+image before updating this repository's SDK pin. Install the wheel outside its checkout
+and run both repositories' offline suites. Never edit the route-provider client wheel or
+`ci/requirements-provider.txt` as part of a solver update. See D-159 for ownership and
+`tests/integration/test_solver_contract.py` for the dependency boundary.

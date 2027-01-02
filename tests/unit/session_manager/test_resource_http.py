@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from request_gateway.session_manager.resource_http import HTTPResourceAdapter, HTTPResourceError
+from problem_solvers.resource_http import HTTPResourceAdapter, HTTPResourceError
 
 
 class HTTPResourceTests(unittest.TestCase):

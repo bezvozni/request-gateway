@@ -40,38 +40,6 @@ services:
   # The CAPTCHA solver's entry from the internet: a Pinggy Pro ssh tunnel to an entry
   # that lets in only grants, each for one route and one solve. Its own container, so a
   # deploy of routes or gateway keeps the tunnel and its address.
-  pinggy:
-    image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/pinggy:${RELEASE:-latest}
-    build:
-      context: .
-      dockerfile: request_gateway/pinggy/Dockerfile
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    restart: unless-stopped
-    stop_grace_period: 15s
-    ports:
-      - "${BIND_IP:-127.0.0.1}:${PINGGY_API_PORT:-18886}:18886"
-    environment:
-      HOME: /tmp
-      PINGGY_HOST: 0.0.0.0
-      # The routes it lets the solver into, and their stream.
-      VPN_HUB_URL: ${VPN_HUB_URL:-http://routes:18889}
-      # In that network the route proxy listens on 18888, whatever port the host has.
-      VPN_HUB_PROXY_PORT: ${VPN_HUB_PROXY_PORT:-18888}
-      # Pinggy Pro token for a persistent entry: keep it in local .env, never in Git.
-      PINGGY_TOKEN: ${PINGGY_TOKEN:-}
-      PINGGY_TOKEN_FILE: ${PINGGY_TOKEN_FILE:-}
-    tmpfs: [/tmp]
-    volumes:
-      - pinggy-state:/var/lib/pinggy
-    networks: [gateway-net, routes-net]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:18886/v1/status', timeout=3).close()"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
 
   gateway:
     image: ${IMAGE_REGISTRY:-ghcr.io/bezvozni/request-gateway}/gateway:${RELEASE:-latest}
@@ -109,7 +77,7 @@ services:
       # clients on the host the published address instead.
       VPN_HUB_PROXY_PORT: ${VPN_HUB_PROXY_PORT:-18888}
       # The solver's grants.
-      PINGGY_URL: ${PINGGY_URL:-http://pinggy:18886}
+      PINGGY_URL: ${PINGGY_URL:-http://solver-pinggy:18886}
       # Optional CAPTCHA solver keys (keep in local .env or Docker secret files, never in Git).
       CAPTCHAAI_API_KEY: ${CAPTCHAAI_API_KEY:-}
       CAPTCHAAI_API_KEY_FILE: ${CAPTCHAAI_API_KEY_FILE:-}
@@ -160,5 +128,4 @@ networks:
     name: ${ROUTES_NETWORK:-route-provider}
 
 volumes:
-  pinggy-state:
   gateway-state:

@@ -6,8 +6,8 @@ the page and solves a CAPTCHA if one comes. Re-solving on a client's URL uses th
 route and context: the solution's cookies and User-Agent land in the same context, so
 ``snapshot`` hands them to the client.
 """
-from request_gateway.session_manager.resource_session import ResourceSession
-from request_gateway.session_manager.sites import SiteAdapter
+from problem_solvers import ResourceSession
+from problem_solvers import SiteAdapter
 
 _COOKIE_FIELDS = ('name', 'value', 'domain', 'path', 'secure', 'expires')
 

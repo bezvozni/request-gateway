@@ -7,16 +7,17 @@ import unittest
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from request_gateway.session_manager.resource_session import ResourceSessionError
-from request_gateway.human_emulator.errors import SolverError, SolverUnsettled
-from request_gateway.session_manager import policy
+from problem_solvers.resource_session import ResourceSessionError
+from problem_solvers.human_emulator.errors import SolverError, SolverUnsettled
+from problem_solvers import policy
 from request_gateway.client import Session, SessionClient
 from request_gateway.session_manager.handle import ResourceHandle
 from request_gateway.server import DRAINING_HEADER, build_app
 from request_gateway.session_manager.service import (ROUTES_SECONDS, SESSION_HEARTBEAT_SECONDS,
                                                      SessionService, SessionUnavailable)
-from request_gateway.session_manager.sites import SITES, Site, SiteAdapter, classify, within
-from request_gateway.session_manager.telemetry import SessionTelemetry
+from request_gateway.session_manager.sites import SITES, Site
+from problem_solvers import SiteAdapter, classify, within
+from problem_solvers.telemetry import SessionTelemetry
 
 from tests.support import FIXTURES
 from tests.support.telemetry import key, meter, points, spans
@@ -262,7 +263,7 @@ class SiteTests(unittest.TestCase):
     def test_freelancehunt_solver_is_named_explicitly(self):
         from unittest.mock import patch
         adapter = SiteAdapter(FH, FH_URL, domains=FH.domains, acceptance_seconds=900)
-        with patch('request_gateway.human_emulator.workflow.credentials.load', return_value='fixture'):
+        with patch('problem_solvers.human_emulator.workflow.credentials.load', return_value='fixture'):
             options = adapter.managed_options(SimpleNamespace())
         self.assertEqual(options['solver'].challenge_type, 'cloudflare')
         self.assertIn('http', options)
@@ -270,7 +271,7 @@ class SiteTests(unittest.TestCase):
     def test_adapter_builds_the_service_the_provider_chose(self):
         from unittest.mock import patch
         upwork = SITES['upwork']
-        with patch('request_gateway.human_emulator.workflow.credentials.load', return_value='fixture'):
+        with patch('problem_solvers.human_emulator.workflow.credentials.load', return_value='fixture'):
             chosen = SiteAdapter(FH, FH_URL, domains=FH.domains, acceptance_seconds=900, service='captcha_ai')
             self.assertEqual(chosen.managed_options(SimpleNamespace())['solver'].service, 'captcha_ai')
             chosen = SiteAdapter(upwork, upwork.check_url, domains=upwork.domains, acceptance_seconds=900,
@@ -281,7 +282,7 @@ class SiteTests(unittest.TestCase):
 
     def test_grant_domains_follow_the_chosen_service(self):
         from urllib.parse import urlsplit
-        from request_gateway.session_manager.solving import session_domains
+        from problem_solvers.solving import session_domains
         host = urlsplit(SITES['fiverr'].check_url).hostname
         capzy = session_domains((host,), solve_challenges=True, service='capzy')
         impulse = session_domains((host,), solve_challenges=True, service='the_impulse')
@@ -836,18 +837,18 @@ class SolverFallbackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_default_order_comes_from_the_catalog_and_keys(self):
         from unittest.mock import patch
-        from request_gateway.session_manager.service import _solver_order
-        with patch('request_gateway.session_manager.solving.service_order',
+        from request_gateway.session_manager.service import solver_order
+        with patch('problem_solvers.solving.service_order',
                    return_value=('captcha_ai', 'capsolver')) as order, patch(
-                'request_gateway.human_emulator.credentials.configured',
+                'problem_solvers.human_emulator.credentials.configured',
                 side_effect=lambda service: service == 'capsolver'):
-            self.assertEqual(_solver_order(FH), ('capsolver',))
+            self.assertEqual(solver_order(FH), ('capsolver',))
         order.assert_called_once_with('freelancehunt')
-        with patch('request_gateway.session_manager.solving.service_order',
+        with patch('problem_solvers.solving.service_order',
                    return_value=('captcha_ai', 'capsolver')), patch(
-                'request_gateway.human_emulator.credentials.configured', return_value=False):
-            self.assertEqual(_solver_order(FH), ('captcha_ai', 'capsolver'))
-        self.assertEqual(_solver_order(SITES['trends']), ())
+                'problem_solvers.human_emulator.credentials.configured', return_value=False):
+            self.assertEqual(solver_order(FH), ('captcha_ai', 'capsolver'))
+        self.assertEqual(solver_order(SITES['trends']), ())
 
 
 class ServerTests(unittest.IsolatedAsyncioTestCase):

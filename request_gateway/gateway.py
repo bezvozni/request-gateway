@@ -48,8 +48,8 @@ from opentelemetry.trace import StatusCode
 from request_gateway.errors import FetchFailed
 from request_gateway.pacing import TOO_MANY_REQUESTS, Pacer
 from request_gateway.pool import SessionPool
-from request_gateway.session_manager.sites import within
-from request_gateway.shared.http_retry import retry_after_seconds
+from problem_solvers import within
+from problem_solvers.shared.http_retry import retry_after_seconds
 from request_gateway.telemetry import GatewayTelemetry, error_type
 
 TEXT_TYPES = ('text/', 'json', 'xml', 'javascript')

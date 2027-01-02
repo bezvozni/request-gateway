@@ -15,27 +15,25 @@ authentication; in compose only the `edge` service publishes it, on `BIND_IP` (d
 gateway → session manager → route provider (routes), human emulator (CAPTCHA solver), checkers
 ```
 
-The session manager may import the route provider, the human emulator, the checkers and `shared`;
-none of those import it back (`ALLOWED` in `request_gateway/conventions.py`). The human emulator
-knows no site: `solving.py` binds it to the sites in `resources/`.
+The session manager consumes `route_provider_client` and the public `problem_solvers`
+SDK. It owns the original HTTP context, route/IP, cookie jar and session lifecycle.
+Protection code and Pinggy live in problem-solvers; there is no local implementation
+or legacy import wrapper (D-159).
 
 ## Files
 
 | File | What it holds |
 |---|---|
-| `service.py` | `SessionService`: issue, client reports, re-solve, replace, heartbeat, reap |
-| `route_choice.py` | `RouteChoice`: which route a new session of a site gets; whose fault a failure is |
-| `solver_rotation.py` | `SolverRotation`: which CAPTCHA service a new session of a site gets |
-| `route_watch.py` | `RouteWatch`: the route provider's list as the service follows it |
-| `telemetry.py` | `SessionTelemetry`: sessions, challenges, solves and their cost for the shared telemetry (D-156) |
-| `policy.py` | `decide`: what to do with a classified client response |
-| `sites.py` | `SITES`, `Pacing`, `classify`, `within`, `SiteAdapter` |
-| `handle.py` | `ResourceHandle`: one `ResourceSession` of a site URL on a route |
-| `resource_session.py` | `ResourceSession`: readiness of a resource bound to one route and exit IP |
-| `resource_http.py` | `HTTPResourceAdapter`: a curl_cffi Chrome context with caller-defined acceptance |
-| `resources/<site>/` | per-site protection rules: domains, challenge type, signals, cookie scope |
-| `solving.py` | `CATALOG` and `WORKFLOW`: the human emulator bound to the sites in `resources/` |
-| `errors.py` | `SessionUnavailable` and `error_code` |
+| `service.py` | Session issuance, client reports, re-solve, replacement, heartbeat and reap |
+| `route_choice.py` | Route selection and per-site route exclusion |
+| `route_watch.py` | Public route-provider list and SSE reconciliation |
+| `sites.py` | Gateway site registry, pacing and session-capacity settings |
+| `handle.py` | Caller-owned HTTP context bound to the SDK ResourceSession |
+| `errors.py` | Gateway SessionUnavailable and SDK error-code projection |
+
+The installed SDK owns ResourceSession, HTTPResourceAdapter, SolverRotation,
+SessionTelemetry, classify, protection decisions, resource policy and provider workflow.
+The same original HTTP context receives a solution and its control request.
 
 ## Sessions
 
@@ -58,7 +56,7 @@ be used for; each must be a plain host name (`invalid_domains` otherwise).
 ### Client reports
 
 `SessionService.check(session_id, url=, status=, headers=, body=)` classifies a response the
-client got (`sites.classify`) and applies `policy.decide`:
+client got (`problem_solvers.classify`) and applies `problem_solvers.decide`:
 
 | Answer | When |
 |---|---|
@@ -274,7 +272,7 @@ A URL belongs to the first site in this order whose domains cover its host, so
 `api.freelancehunt.com` is `freelancehunt-api`, not `freelancehunt`.
 
 The pacing values are the ones the collectors used for these sites; the gateway's pacer
-(`request_gateway/pacing.py`) applies them. `sites.classify` reads Google's gates for Google hosts
+(`request_gateway/pacing.py`) applies them. `problem_solvers.classify` reads Google's gates for Google hosts
 (`checkers.challenges.google_gate`), else the resource policy or the generic signals
 (`resources.classify_challenge`), then the Freelancehunt page check
 (`checkers.challenges.page_challenge`).

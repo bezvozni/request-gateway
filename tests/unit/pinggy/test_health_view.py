@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from request_gateway.pinggy.entry import PinggyEntry
-from request_gateway.pinggy.tunnel import PinggyTunnel, external_health_view
+from problem_solvers.pinggy.entry import PinggyEntry
+from problem_solvers.pinggy.tunnel import PinggyTunnel, external_health_view
 
 
 class ExternalHealthViewTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class ExternalHealthViewTests(unittest.TestCase):
         for failure in ('external_dns_unavailable', None):
             with self.subTest(failure=failure):
                 tunnel.health_error = failure
-                with patch('request_gateway.pinggy.tunnel.time.monotonic', return_value=now),                         patch.object(tunnel, 'refresh_health', new=AsyncMock()) as refresh,                         patch.object(tunnel, '_probe_endpoint', new=AsyncMock()) as probe,                         patch('socket.getaddrinfo', side_effect=AssertionError('status resolved DNS')):
+                with patch('problem_solvers.pinggy.tunnel.time.monotonic', return_value=now),                         patch.object(tunnel, 'refresh_health', new=AsyncMock()) as refresh,                         patch.object(tunnel, '_probe_endpoint', new=AsyncMock()) as probe,                         patch('socket.getaddrinfo', side_effect=AssertionError('status resolved DNS')):
                     expected = tunnel.health_status()
                     public = self.hub.status()['external_health']
                     self.assertEqual(public, expected)
