@@ -20,7 +20,8 @@ A failure is the route's fault only when the site rejected the route's exit IP, 
 service says the exit IP is banned. A check the gateway itself could not finish — the exit-IP or
 page check failed because the provider's proxy was not carrying traffic, for example during a
 restart — says nothing about the exit IP: the route is set aside for `check_retry_seconds`
-(60 seconds), not burned for `burn_seconds`. A set-aside never shortens a burn already set.
+(60 seconds), not burned for `burn_seconds`, on both a first opening and a re-solve, and whether
+or not a solver service is available. A set-aside never shortens a burn already set.
 
 ## Alternatives
 
@@ -38,4 +39,4 @@ restart — says nothing about the exit IP: the route is set aside for `check_re
 
 ## Verification
 
-- `tests/integration/session_manager/test_sessions.py` — `test_a_route_that_fails_its_check_is_set_aside_not_burned`
+- `tests/integration/session_manager/test_sessions.py` — `test_a_route_that_fails_its_check_is_set_aside_not_burned`, `test_a_resolve_that_fails_its_check_sets_the_route_aside_not_burned`, `test_a_set_aside_does_not_shorten_a_burn`, `test_a_check_that_fails_without_a_solver_still_sets_the_route_aside`, `test_without_a_solver_a_challenge_does_not_burn_the_route`

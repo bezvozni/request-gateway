@@ -432,6 +432,53 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                 world.now += service.routes.check_retry_seconds + 1
                 self.assertEqual(service.routes.excluded(FH), ())
 
+    async def test_a_resolve_that_fails_its_check_sets_the_route_aside_not_burned(self):
+        """A re-solve whose check cannot finish sets the route aside briefly, not burned (D-160)."""
+        for code in ('resource_adapter_observe_ip_failed', 'resource_adapter_validate_failed'):
+            with self.subTest(code=code):
+                world = World()
+                service = service_for(world)
+                session = await service.create('freelancehunt')
+                await service.check(session['session_id'], url=FH_URL, status=200, headers={},
+                                    body=FH_PAGE)
+                world.outcomes = [code]
+                result = await service.check(session['session_id'], url=FH_URL, status=403,
+                                             headers={}, body=FH_CHALLENGE)
+                self.assertEqual((result['action'], result['reason']), ('replaced', 'resolve_failed'))
+                self.assertEqual(service.routes.excluded(FH), ('route-1',))
+                world.now += service.routes.check_retry_seconds + 1
+                self.assertEqual(service.routes.excluded(FH), ())
+
+    async def test_a_set_aside_does_not_shorten_a_burn(self):
+        """A short set-aside never shortens a burn already set (D-160)."""
+        self.service.routes.burn(FH, 'route-1')
+        self.service.routes.set_aside(FH, 'route-1')
+        self.world.now += self.service.routes.check_retry_seconds + 1
+        self.assertEqual(self.service.routes.excluded(FH), ('route-1',))
+        self.world.now += self.service.routes.burn_seconds + 1
+        self.assertEqual(self.service.routes.excluded(FH), ())
+
+    async def test_a_check_that_fails_without_a_solver_still_sets_the_route_aside(self):
+        """A failed check sets the route aside even when no solver can be paid (D-160)."""
+        for code in ('resource_adapter_observe_ip_failed', 'resource_adapter_validate_failed'):
+            with self.subTest(code=code):
+                world = World()
+                service = service_for(world, solver_order=lambda site: ('only',) if site.solvable else ())
+                service.rotation.pauses[(FH.name, 'only')] = world.now + 1000
+                world.outcomes = [code, 'ok']
+                session = await service.create('freelancehunt')
+                self.assertEqual(session['route'], 'route-2')
+                self.assertEqual(service.routes.excluded(FH), ('route-1',))
+
+    async def test_without_a_solver_a_challenge_does_not_burn_the_route(self):
+        """Without a solver a challenged route fails, but that is not the route's fault (D-160)."""
+        world = World()
+        service = service_for(world, solver_order=lambda site: ('only',) if site.solvable else ())
+        service.rotation.pauses[(FH.name, 'only')] = world.now + 1000
+        world.outcomes = ['resource_target_rejected', 'ok']
+        await service.create('freelancehunt')
+        self.assertFalse(service.routes.excluded(FH))
+
     async def test_a_resolve_out_of_time_replaces_without_burning_the_route(self):
         session = await self.issue()
         await self.report(session, FH_PAGE)

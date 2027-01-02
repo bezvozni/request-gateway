@@ -210,12 +210,13 @@ class SessionService:
                 self.telemetry.changed(site.name, 'failed', code)
                 self.rotation.outcome(site, service, error)
                 self.throughput.open_failed(site.name, route['id'], route.get('exit_ip'))
+                # A check the gateway could not finish is the provider's restart, not the
+                # route or the solver: set the route aside whether or not a solve can be paid.
+                if check_failed(error):
+                    self.routes.set_aside(site, route['id'])
                 # Without a solve every challenged route fails: that is not the route's fault.
-                if service:
-                    if route_fault(error):
-                        self.routes.burn(site, route['id'])
-                    elif check_failed(error):
-                        self.routes.set_aside(site, route['id'])
+                elif service and route_fault(error):
+                    self.routes.burn(site, route['id'])
                 raise
             span.set_attribute('gateway.outcome', 'done')
         self._count_solve(site, handle)
@@ -291,7 +292,10 @@ class SessionService:
                 session.clean_since_vouch, session.solved_at = 0, self.wall_clock()
                 return {'action': 'continue', 'reason': 'solved', **solved}
             # A session that ran out of time or a solver that failed says nothing about the route,
-            # unless the service says the exit IP is banned.
+            # unless the service says the exit IP is banned. A check the gateway could not finish
+            # sets the route aside briefly, not for the burn period.
+            if check_failed(failure):
+                self.routes.set_aside(session.site, session.route_id)
             return await self._replace(session, 'resolve_failed', burn=route_fault(failure))
         return await self._replace(session, reason)
 
