@@ -16,12 +16,13 @@ after about four minutes, so healthy routes stayed out of the sites for the rema
 
 ## Decision
 
-A failure is the route's fault only when the site rejected the route's exit IP, or a solver
-service says the exit IP is banned. A check the gateway itself could not finish — the exit-IP or
-page check failed because the provider's proxy was not carrying traffic, for example during a
-restart — says nothing about the exit IP: the route is set aside for `check_retry_seconds`
-(60 seconds), not burned for `burn_seconds`, on both a first opening and a re-solve, and whether
-or not a solver service is available. A set-aside never shortens a burn already set.
+A check the gateway itself could not finish — the exit-IP or page check failed because the
+provider's proxy was not carrying traffic, for example during a restart — says nothing about the
+exit IP: the gateway's `check_failed` sets the route aside for `check_retry_seconds` (60 seconds),
+not burned for `burn_seconds`, on both a first opening and a re-solve, and whether or not a solver
+service is available. Only a failure that is the route's fault — the site rejected the exit IP, or
+a solver service says the exit IP is banned — burns the route. A set-aside never shortens a burn
+already set.
 
 ## Alternatives
 
